@@ -11,3 +11,4 @@
 - Remove unused variables and parameters from AccountsService and both desktop backends.
 - Add the missing standalone observation-mode regression test with an isolated system-bus address.
 - Add GitHub Actions strict compilation and ASan/UBSan coverage for all three backend configurations.
+- Retain the historical installed helper name, `localed-input-sources-helper`, in the standalone desktop package.
