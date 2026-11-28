@@ -1,3 +1,3 @@
 option('desktop-backend', type: 'combo', choices: ['none', 'gnome', 'plasma6', 'both'], value: 'none', description: 'Desktop backend modules to install')
-option('privileged-group', type: 'string', value: 'wheel', description: 'AccountsService eligibility group')
+option('privileged-group', type: 'string', value: 'wheel', description: 'Deprecated compatibility option (no effect in observation-only mode)')
 option('tests', type: 'boolean', value: false, description: 'Build tests')
