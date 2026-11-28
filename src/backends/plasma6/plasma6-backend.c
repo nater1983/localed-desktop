@@ -6,7 +6,7 @@
  * Plasma 6 input-source backend. It discovers the active local Plasma 6 session,
  * launches a per-user Plasma D-Bus monitor, validates its XKB snapshot, and
  * synchronizes the resulting configuration through localed's trusted
- * in-process keyboard configuration API.
+ * authorized locale1 D-Bus interface.
  */
 
 #include "config.h"
@@ -49,8 +49,13 @@ struct _RclPlasma6Backend
   GCancellable *settings_cancellable;
 
   gboolean stopping;
+  gboolean write_enabled;
 
   ActiveSession *active;
+  gchar *bound_id;
+  gchar *bound_path;
+  guint bound_uid;
+  gboolean ever_started;
 };
 
 static void rcl_plasma6_backend_iface_init(RclBackendInterface *iface);
@@ -61,6 +66,8 @@ G_DEFINE_TYPE_WITH_CODE(RclPlasma6Backend, rcl_plasma6_backend, G_TYPE_OBJECT,
 enum
 {
   SIGNAL_ACTIVE_SESSION_CHANGED,
+  SIGNAL_SESSIONS_CHANGED,
+  SIGNAL_SESSIONS_INVALIDATED,
   N_SIGNALS
 };
 
@@ -159,6 +166,15 @@ apply_plasma6_settings(RclPlasma6Backend *self, const gchar *line)
   gsize n_layouts = 0, n_variants = 0;
   GError *error = NULL;
 
+  if (!self->write_enabled || !self->bound_path || !self->active || self->stopping ||
+      !rcl_session_is_unique_active_graphical(
+          rcl_session_monitor_get_connection(self->monitor),
+          self->active->uid, self->active->object_path))
+  {
+    g_debug("ignoring Plasma 6 keyboard snapshot: no unique active graphical session");
+    return;
+  }
+
   g_debug("received Plasma 6 input-sources snapshot: %s", line);
 
   snapshot = g_variant_parse(G_VARIANT_TYPE(RCL_PLASMA6_BACKEND_SNAPSHOT_TYPE),
@@ -202,9 +218,10 @@ apply_plasma6_settings(RclPlasma6Backend *self, const gchar *line)
   /* Plasma 6 does not expose an XKB model setting. Preserve the model already
    * configured by localed instead of clearing it on every source update. */
   if (!rcl_locale_client_get_x11(&current_layout, &current_model,
-                                 &current_variant, &current_options, &error))
+                                &current_variant, &current_options, &error))
   {
-    g_debug("could not read system XKB properties: %s", error->message);
+    g_debug("could not read current locale1 XKB settings: %s",
+            error ? error->message : "unknown error");
     g_clear_error(&error);
     goto out;
   }
@@ -217,7 +234,7 @@ apply_plasma6_settings(RclPlasma6Backend *self, const gchar *line)
       g_strcmp0(current_options, option) != 0)
   {
     if (!rcl_locale_client_set_x11_keyboard(
-          layout, current_model ? current_model : "",
+            layout, current_model ? current_model : "",
             variant, option, &error))
     {
       g_warning("could not synchronize Plasma 6 XKB source list: %s",
@@ -267,18 +284,34 @@ out:
   g_variant_unref(snapshot);
 }
 
+/* Discovery-only, stopped or revoked instances must never run a helper. */
+static gboolean
+helper_can_run(RclPlasma6Backend *self)
+{
+  return self->write_enabled && self->bound_path && self->active &&
+         !self->stopping &&
+         rcl_session_monitor_is_available(self->monitor);
+}
+
 static void
 settings_helper_read_cb(GObject *source, GAsyncResult *result,
                         gpointer user_data)
 {
-  RclPlasma6Backend *self = RCL_PLASMA6_BACKEND(user_data);
+  GWeakRef *owner = user_data;
+  RclPlasma6Backend *self = g_weak_ref_get(owner);
   GDataInputStream *stream = G_DATA_INPUT_STREAM(source);
   gsize length = 0;
   GError *error = NULL;
   gchar *line = g_data_input_stream_read_line_finish(stream, result,
                                                       &length, &error);
 
-  if (self->stopping || stream != self->settings_stream)
+  g_weak_ref_clear(owner);
+  g_free(owner);
+
+  /* Always finish the async operation, even if the instance was freed. */
+  if (!self || !helper_can_run(self) || stream != self->settings_stream ||
+      !self->settings_cancellable ||
+      g_cancellable_is_cancelled(self->settings_cancellable))
     goto out;
 
   if (line)
@@ -299,7 +332,7 @@ settings_helper_read_cb(GObject *source, GAsyncResult *result,
     g_clear_object(&self->settings_helper);
     g_clear_object(&self->settings_cancellable);
 
-    if (!self->stopping && self->active && !self->helper_restart_id)
+    if (helper_can_run(self) && !self->helper_restart_id)
       self->helper_restart_id =
         g_timeout_add(HELPER_RESTART_DELAY_MS,
                       helper_restart_cb, self);
@@ -308,21 +341,28 @@ settings_helper_read_cb(GObject *source, GAsyncResult *result,
 out:
   g_free(line);
   g_clear_error(&error);
-  g_object_unref(self);
+  g_clear_object(&self);
 }
 
 static void
 settings_helper_read_next(RclPlasma6Backend *self)
 {
-  if (!self->settings_stream || !self->settings_cancellable ||
-      self->stopping)
+  GWeakRef *owner;
+
+  if (!helper_can_run(self) || !self->settings_stream ||
+      !self->settings_cancellable ||
+      g_cancellable_is_cancelled(self->settings_cancellable))
     return;
 
+  /* Do not keep an otherwise unowned backend alive through an endless
+   * chain of reads. Disposal cancels the outstanding operation. */
+  owner = g_new0(GWeakRef, 1);
+  g_weak_ref_init(owner, self);
   g_data_input_stream_read_line_async(self->settings_stream,
                                       G_PRIORITY_DEFAULT,
                                       self->settings_cancellable,
                                       settings_helper_read_cb,
-                                      g_object_ref(self));
+                                      owner);
 }
 
 static void
@@ -365,7 +405,10 @@ start_settings_helper(RclPlasma6Backend *self)
   GError *error = NULL;
   gboolean ok = FALSE;
 
-  if (!self->active || self->stopping || !rcl_session_monitor_get_connection(self->monitor))
+  if (!helper_can_run(self) || self->settings_helper ||
+      !rcl_session_is_unique_active_graphical(
+          rcl_session_monitor_get_connection(self->monitor),
+          self->active->uid, self->active->object_path))
     return FALSE;
 
   if (!lookup_session_user(self->active->uid, &primary_gid, &home))
@@ -421,6 +464,7 @@ start_settings_helper(RclPlasma6Backend *self)
   argv[argc++] = "--no-new-privs";
   argv[argc++] = "--";
   argv[argc++] = RCL_INPUT_SOURCES_HELPER;
+  argv[argc++] = "--session-worker=plasma6";
   argv[argc] = NULL;
 
   launcher = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE);
@@ -474,7 +518,7 @@ helper_restart_cb(gpointer user_data)
   RclPlasma6Backend *self = RCL_PLASMA6_BACKEND(user_data);
 
   self->helper_restart_id = 0;
-  if (!self->stopping && self->active)
+  if (helper_can_run(self))
   {
     stop_settings_helper(self);
     if (!start_settings_helper(self))
@@ -489,7 +533,7 @@ static void
 restart_settings_helper(RclPlasma6Backend *self)
 {
   stop_settings_helper(self);
-  if (self->active && !self->stopping && !start_settings_helper(self))
+  if (helper_can_run(self) && !start_settings_helper(self))
     self->helper_restart_id =
       g_timeout_add(HELPER_RESTART_DELAY_MS, helper_restart_cb, self);
 }
@@ -697,9 +741,6 @@ session_has_plasma6_process(RclPlasma6Backend *self,
 
     g_variant_get(reply, "(&o)", &process_session_path);
     found = g_strcmp0(process_session_path, session_path) == 0;
-    if (found)
-      g_debug("identified Plasma 6 session %s from process %u",
-              session_path, (guint) pid_value);
     g_variant_unref(reply);
   }
 
@@ -715,30 +756,47 @@ session_properties_are_eligible(RclPlasma6Backend *self,
                                 const gchar *seat_from_manager,
                                 const gchar *session_path,
                                 guint uid,
-                                ActiveSession *session)
+                                ActiveSession *session,
+                                gboolean *failed, gboolean *poll_console)
 {
   const gchar *session_type = NULL;
+  const gchar *raw_type = NULL;
   const gchar *desktop = NULL;
+  gboolean console;
+  g_autoptr(GError) error = NULL;
 
-  if (!rcl_session_is_active_local_user(properties, seat_from_manager) ||
-      !rcl_session_is_graphical(properties, &session_type))
+  if (!rcl_session_is_local_user(properties, seat_from_manager))
+    return FALSE;
+
+  g_variant_lookup(properties, "Type", "&s", &raw_type);
+  console = g_strcmp0(raw_type, "tty") == 0;
+  if (console)
+    *poll_console = TRUE;
+  if (!rcl_session_resolve_graphical(
+          rcl_session_monitor_get_connection(self->monitor), properties,
+          uid, session_path, &session_type, &error))
+  {
+    *failed = TRUE;
+    g_debug("could not resolve graphical session %s: %s", session_path,
+            error ? error->message : "unknown error");
+    return FALSE;
+  }
+  if (!session_type)
     return FALSE;
 
   if (g_variant_lookup(properties, "Desktop", "&s", &desktop) &&
-      desktop && *desktop)
+      desktop && *desktop && !desktop_is_plasma6(desktop))
+    return FALSE;
+
+  /* Console sessions always require independent desktop process evidence. */
+  if (console || !desktop || !*desktop)
   {
-    if (!desktop_is_plasma6(desktop))
-      return FALSE;
-  }
-  else
-  {
+    /* A non-matching desktop is a normal discovery result, not an error.
+     * Report the successful desktop only when active session state changes. */
     if (!session_has_plasma6_process(self, uid, session_path))
-    {
-      g_debug("rejecting session %s: Desktop is empty and no Plasma 6 process "
-              "could be verified in that session", session_path);
       return FALSE;
-    }
-    desktop = "Plasma 6 (verified by session process)";
+    desktop = console ? "Plasma 6 (verified console-launched X11)" :
+                        "Plasma 6 (verified by session process)";
   }
 
   session->seat = g_strdup(seat_from_manager);
@@ -752,7 +810,8 @@ query_session(RclPlasma6Backend *self,
               const gchar *id,
               guint uid,
               const gchar *seat,
-              const gchar *object_path)
+              const gchar *object_path, gboolean *failed,
+              gboolean *active, gboolean *poll_console)
 {
   GVariant *reply = NULL;
   GVariant *properties = NULL;
@@ -764,6 +823,7 @@ query_session(RclPlasma6Backend *self,
 
   if (!reply)
   {
+    *failed = TRUE;
     g_debug("could not inspect logind session %s: %s",
             id, error ? error->message : "unknown error");
     g_clear_error(&error);
@@ -772,13 +832,22 @@ query_session(RclPlasma6Backend *self,
 
   g_variant_get(reply, "(@a{sv})", &properties);
 
+  if (!g_variant_lookup(properties, "Active", "b", active))
+  {
+    *failed = TRUE;
+    g_variant_unref(properties);
+    g_variant_unref(reply);
+    return NULL;
+  }
+
   session = g_new0(ActiveSession, 1);
   session->id = g_strdup(id);
   session->object_path = g_strdup(object_path);
   session->uid = uid;
 
   if (!session_properties_are_eligible(self, properties, seat,
-                                         object_path, uid, session))
+                                         object_path, uid, session,
+                                         failed, poll_console))
   {
     active_session_free(session);
     session = NULL;
@@ -810,6 +879,15 @@ emit_active_session_changed(RclPlasma6Backend *self)
   }
 }
 
+/* Discovery publishes a complete batch, never incremental claims. */
+static void
+emit_discovered_sessions(GObject *object, GVariantBuilder *builder)
+{
+  GVariant *snapshot = g_variant_ref_sink(g_variant_builder_end(builder));
+  g_signal_emit(object, signals[SIGNAL_SESSIONS_CHANGED], 0, snapshot);
+  g_variant_unref(snapshot);
+}
+
 static void
 refresh_sessions(RclPlasma6Backend *self)
 {
@@ -823,11 +901,15 @@ refresh_sessions(RclPlasma6Backend *self)
   guint uid;
   ActiveSession *candidate = NULL;
   guint eligible_count = 0;
+  GVariantBuilder discovered;
+  gboolean failed = FALSE;
+  gboolean poll_console = FALSE;
   GError *error = NULL;
 
   if (self->stopping || !rcl_session_monitor_is_available(self->monitor) || !rcl_session_monitor_get_connection(self->monitor))
     return;
 
+  g_variant_builder_init(&discovered, G_VARIANT_TYPE("a(usob)"));
   reply = rcl_session_list(rcl_session_monitor_get_connection(self->monitor), 5000, &error);
 
   if (!reply)
@@ -835,6 +917,14 @@ refresh_sessions(RclPlasma6Backend *self)
     g_warning("could not enumerate logind sessions: %s",
               error ? error->message : "unknown error");
     g_clear_error(&error);
+    stop_settings_helper(self);
+    active_session_free(self->active);
+    self->active = NULL;
+    emit_active_session_changed(self);
+    g_variant_builder_clear(&discovered);
+    if (!self->bound_path)
+      g_signal_emit(self, signals[SIGNAL_SESSIONS_CHANGED], 0, NULL);
+    rcl_session_monitor_retry_refresh(self->monitor);
     return;
   }
 
@@ -845,19 +935,55 @@ refresh_sessions(RclPlasma6Backend *self)
                              &id, &uid, &user, &seat, &object_path))
   {
     ActiveSession *found;
+    gboolean active = FALSE;
 
     (void) user;
 
-    found = query_session(self, id, uid, seat, object_path);
+    if (self->bound_path && (uid != self->bound_uid ||
+        g_strcmp0(id, self->bound_id) != 0 ||
+        g_strcmp0(object_path, self->bound_path) != 0))
+      continue;
+
+    if (!*seat)
+      continue;
+    found = query_session(self, id, uid, seat, object_path, &failed,
+                          &active, &poll_console);
+    if (failed)
+      break;
     if (!found)
       continue;
 
+    if (!self->bound_path)
+      g_variant_builder_add(&discovered, "(usob)", uid, id, object_path, active);
+    if (!active)
+    {
+      active_session_free(found);
+      continue;
+    }
     eligible_count++;
     if (eligible_count == 1)
       candidate = found;
     else
       active_session_free(found);
   }
+
+  if (failed)
+  {
+    g_variant_builder_clear(&discovered);
+    if (!self->bound_path)
+      g_signal_emit(self, signals[SIGNAL_SESSIONS_CHANGED], 0, NULL);
+    rcl_session_monitor_retry_refresh(self->monitor);
+    eligible_count = 0;
+  }
+  else if (!self->bound_path)
+    emit_discovered_sessions(G_OBJECT(self), &discovered);
+  else
+    g_variant_builder_clear(&discovered);
+
+  if (eligible_count == 1 && !rcl_session_is_unique_active_graphical(
+          rcl_session_monitor_get_connection(self->monitor),
+          candidate->uid, candidate->object_path))
+    eligible_count = 0;
 
   if (eligible_count != 1)
   {
@@ -874,12 +1000,14 @@ refresh_sessions(RclPlasma6Backend *self)
     self->active = active_session_copy(candidate);
     emit_active_session_changed(self);
 
-    if (self->active)
+    /* The bound instance reports operational session transitions. The
+     * discovery instance must not duplicate those messages. */
+    if (self->bound_path && self->active)
       g_debug("active local Plasma 6 session: id=%s uid=%u seat=%s type=%s "
               "desktop=%s",
               self->active->id, self->active->uid, self->active->seat,
               self->active->session_type, self->active->desktop);
-    else
+    else if (self->bound_path)
       g_debug("no unambiguous active local Plasma 6 session");
 
     restart_settings_helper(self);
@@ -888,6 +1016,11 @@ refresh_sessions(RclPlasma6Backend *self)
   active_session_free(candidate);
   g_variant_unref(sessions);
   g_variant_unref(reply);
+
+  /* startx and Xorg exit do not necessarily change any logind property.
+   * Recheck console sessions without invalidating unchanged ownership. */
+  if (poll_console)
+    rcl_session_monitor_retry_refresh(self->monitor);
 }
 
 static void
@@ -897,11 +1030,29 @@ monitor_refresh(gpointer user_data)
 }
 
 static void
+monitor_invalidated(gpointer user_data)
+{
+  RclPlasma6Backend *self = RCL_PLASMA6_BACKEND(user_data);
+  if (!self->bound_path)
+    g_signal_emit(self, signals[SIGNAL_SESSIONS_INVALIDATED], 0);
+  else
+  {
+    self->write_enabled = FALSE;
+    stop_settings_helper(self);
+    g_signal_emit(self, signals[SIGNAL_ACTIVE_SESSION_CHANGED], 0,
+                  FALSE, 0u, "", "", "", "", "");
+  }
+}
+
+static void
 monitor_lost(gpointer user_data)
 {
   RclPlasma6Backend *self = RCL_PLASMA6_BACKEND(user_data);
 
+  self->write_enabled = FALSE;
   stop_settings_helper(self);
+  if (!self->bound_path)
+    g_signal_emit(self, signals[SIGNAL_SESSIONS_CHANGED], 0, NULL);
   if (self->active)
   {
     active_session_free(self->active);
@@ -915,6 +1066,7 @@ rcl_plasma6_backend_stop(RclPlasma6Backend *self)
 {
   g_return_if_fail(RCL_IS_PLASMA6_BACKEND(self));
   self->stopping = TRUE;
+  self->write_enabled = FALSE;
   rcl_session_monitor_stop(self->monitor);
   stop_settings_helper(self);
   active_session_free(self->active);
@@ -926,6 +1078,7 @@ rcl_plasma6_backend_start(RclPlasma6Backend *self, GError **error)
 {
   g_return_val_if_fail(RCL_IS_PLASMA6_BACKEND(self), FALSE);
   (void) error;
+  self->ever_started = TRUE;
   self->stopping = FALSE;
   return rcl_session_monitor_start(self->monitor);
 }
@@ -967,6 +1120,8 @@ rcl_plasma6_backend_dispose(GObject *object)
 
   rcl_plasma6_backend_stop(self);
   g_clear_pointer(&self->monitor, rcl_session_monitor_free);
+  g_clear_pointer(&self->bound_id, g_free);
+  g_clear_pointer(&self->bound_path, g_free);
   G_OBJECT_CLASS(rcl_plasma6_backend_parent_class)->dispose(object);
 }
 
@@ -976,6 +1131,16 @@ rcl_plasma6_backend_class_init(RclPlasma6BackendClass *klass)
   GObjectClass *object_class = G_OBJECT_CLASS(klass);
 
   object_class->dispose = rcl_plasma6_backend_dispose;
+
+  signals[SIGNAL_SESSIONS_INVALIDATED] =
+    g_signal_new("sessions-invalidated", G_TYPE_FROM_CLASS(klass),
+                 G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+                 G_TYPE_NONE, 0);
+
+  signals[SIGNAL_SESSIONS_CHANGED] =
+    g_signal_new("sessions-changed", G_TYPE_FROM_CLASS(klass),
+                 G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+                 G_TYPE_NONE, 1, G_TYPE_VARIANT);
 
   signals[SIGNAL_ACTIVE_SESSION_CHANGED] =
     g_signal_new("active-session-changed",
@@ -996,6 +1161,7 @@ static void
 rcl_plasma6_backend_init(RclPlasma6Backend *self)
 {
   self->monitor = rcl_session_monitor_new(monitor_refresh, monitor_lost, self);
+  rcl_session_monitor_set_invalidated(self->monitor, monitor_invalidated);
 }
 static gboolean
 rcl_plasma6_backend_iface_start(RclBackend *backend, GError **error)
@@ -1008,10 +1174,68 @@ rcl_plasma6_backend_iface_stop(RclBackend *backend)
   rcl_plasma6_backend_stop(RCL_PLASMA6_BACKEND(backend));
 }
 static void
+rcl_plasma6_backend_iface_set_write_enabled(RclBackend *backend, gboolean enabled)
+{
+  RclPlasma6Backend *self = RCL_PLASMA6_BACKEND(backend);
+  enabled = enabled && self->bound_path && !self->stopping;
+  if (!enabled)
+  {
+    self->write_enabled = FALSE;
+    stop_settings_helper(self);
+    return;
+  }
+  if (self->write_enabled)
+    return;
+  self->write_enabled = TRUE;
+  /* Discard queued data and request a fresh snapshot on ownership changes. */
+  restart_settings_helper(self);
+}
+
+static gboolean
+rcl_plasma6_backend_iface_bind_session(RclBackend *backend, guint uid,
+                                    const gchar *id, const gchar *path,
+                                    GError **error)
+{
+  RclPlasma6Backend *self = RCL_PLASMA6_BACKEND(backend);
+  if (self->ever_started || self->bound_path)
+  {
+    g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_BUSY,
+                        "Backend session binding is immutable after binding or startup");
+    return FALSE;
+  }
+  self->bound_uid = uid;
+  self->bound_id = g_strdup(id);
+  self->bound_path = g_strdup(path);
+  return TRUE;
+}
+
+static void
+rcl_plasma6_backend_iface_refresh(RclBackend *backend)
+{
+  RclPlasma6Backend *self = RCL_PLASMA6_BACKEND(backend);
+  if (!rcl_session_monitor_refresh_now(self->monitor))
+  {
+    if (!self->bound_path)
+      g_signal_emit(self, signals[SIGNAL_SESSIONS_CHANGED], 0, NULL);
+    else
+      g_signal_emit(self, signals[SIGNAL_ACTIVE_SESSION_CHANGED], 0,
+                    FALSE, 0u, "", "", "", "", "");
+    return;
+  }
+
+  /* A coordinated scan requires a readiness report even if unchanged. */
+  if (self->bound_path)
+    emit_active_session_changed(self);
+}
+
+static void
 rcl_plasma6_backend_iface_init(RclBackendInterface *iface)
 {
   iface->start = rcl_plasma6_backend_iface_start;
   iface->stop = rcl_plasma6_backend_iface_stop;
+  iface->set_write_enabled = rcl_plasma6_backend_iface_set_write_enabled;
+  iface->bind_session = rcl_plasma6_backend_iface_bind_session;
+  iface->refresh = rcl_plasma6_backend_iface_refresh;
 }
 RclBackend *
 rcl_plasma6_backend_new(void)
@@ -1019,5 +1243,6 @@ rcl_plasma6_backend_new(void)
   RclPlasma6Backend *self;
 
   self = g_object_new(RCL_TYPE_PLASMA6_BACKEND, NULL);
+  self->write_enabled = FALSE;
   return RCL_BACKEND(self);
 }

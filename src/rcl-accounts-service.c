@@ -64,11 +64,14 @@ static void properties_changed(GDBusConnection *connection, const gchar *sender,
   const gchar *path, const gchar *interface, const gchar *signal,
   GVariant *parameters, gpointer user_data)
 {
-  RclAccountsService *self = RCL_ACCOUNTS_SERVICE(user_data);
   const gchar *changed_interface, *language;
   guint64 uid;
   GVariant *changed = NULL, *invalidated = NULL, *value = NULL;
   GError *error = NULL;
+
+  (void) sender;
+  (void) user_data;
+
   if (!g_str_has_prefix(path, USER_PREFIX) ||
       g_strcmp0(interface, "org.freedesktop.DBus.Properties") ||
       g_strcmp0(signal, "PropertiesChanged"))
@@ -109,6 +112,8 @@ static void name_appeared(GDBusConnection *connection, const gchar *name,
   const gchar *owner, gpointer user_data)
 {
   RclAccountsService *self = RCL_ACCOUNTS_SERVICE(user_data);
+  (void) name;
+
   if (self->subscription_id) return;
   self->subscription_id = g_dbus_connection_signal_subscribe(connection,
     ACCOUNTS_NAME, "org.freedesktop.DBus.Properties", "PropertiesChanged",
@@ -120,6 +125,8 @@ static void name_vanished(GDBusConnection *connection, const gchar *name,
   gpointer user_data)
 {
   RclAccountsService *self = RCL_ACCOUNTS_SERVICE(user_data);
+  (void) name;
+
   if (self->subscription_id) {
     g_dbus_connection_signal_unsubscribe(connection, self->subscription_id);
     self->subscription_id = 0;
@@ -148,6 +155,8 @@ rcl_accounts_service_connection_closed(GDBusConnection *connection,
                                        gpointer user_data)
 {
   RclAccountsService *self = RCL_ACCOUNTS_SERVICE(user_data);
+
+  (void) remote_peer_vanished;
 
   if (connection != self->connection || self->stopping)
     return;
