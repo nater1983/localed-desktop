@@ -21,6 +21,9 @@
 
 #include "plasma6-backend.h"
 #include "rcl-xkb-config.h"
+#if HAVE_SYSTEM_SYNC
+#include "rcl-locale-client.h"
+#endif
 #include "rcl-session.h"
 #include "rcl-session-monitor.h"
 
@@ -177,6 +180,196 @@ rcl_plasma6_backend_test_observe(const gchar *line)
 }
 #endif
 
+#if HAVE_SYSTEM_SYNC
+typedef struct
+{
+  const gchar *layout;
+  const gchar *variant;
+  const gchar *keymap;
+} Plasma6ConsoleKeymap;
+
+static const Plasma6ConsoleKeymap plasma6_console_keymaps[] =
+{
+  { "us", "", "us" },
+  { "gb", "", "uk" },
+  { "de", "", "de" },
+  { "fr", "", "fr" },
+  { "es", "", "es" },
+  { "it", "", "it" },
+  { "pt", "", "pt-latin1" },
+  { "ru", "", "ru" },
+  { "se", "", "se-latin1" },
+  { "no", "", "no-latin1" },
+  { "dk", "", "dk-latin1" },
+  { "nl", "", "nl" },
+  { "tr", "", "trq" },
+  { "pl", "", "pl" },
+  { "cz", "", "cz-lat2" },
+  { "fi", "", "fi" },
+  { "gr", "", "gr" },
+  { "il", "", "il" },
+  { "jp", "", "jp106" },
+  { "ua", "", "ua" },
+  { "ch", "de_nodeadkeys", "ch" },
+  { "ch", "fr", "ch-fr" },
+  { NULL, NULL, NULL }
+};
+
+static const gchar *
+plasma6_console_keymap_lookup(const gchar *layout, const gchar *variant)
+{
+  guint i;
+
+  for (i = 0; plasma6_console_keymaps[i].layout != NULL; i++)
+    if (g_strcmp0(layout, plasma6_console_keymaps[i].layout) == 0 &&
+        g_strcmp0(variant ? variant : "", plasma6_console_keymaps[i].variant) == 0)
+      return plasma6_console_keymaps[i].keymap;
+
+  return NULL;
+}
+
+static void
+sync_plasma6_settings(RclPlasma6Backend *self, const gchar *line)
+{
+  GVariant *snapshot;
+  GVariant *layouts_v = NULL;
+  GVariant *variants_v = NULL;
+  GVariant *options_v = NULL;
+  const gchar *active_layout = NULL;
+  const gchar *active_variant = NULL;
+  const gchar *console_keymap = NULL;
+  gchar **layouts = NULL;
+  gchar **variants = NULL;
+  gchar **options = NULL;
+  gchar *layout = NULL;
+  gchar *variant = NULL;
+  gchar *option = NULL;
+  gchar *current_layout = NULL;
+  gchar *current_model = NULL;
+  gchar *current_variant = NULL;
+  gchar *current_options = NULL;
+  gsize n_layouts = 0, n_variants = 0;
+  GError *error = NULL;
+
+  if (!self->monitor_enabled || !self->bound_path || !self->active || self->stopping ||
+      !rcl_session_is_unique_active_graphical(
+          rcl_session_monitor_get_connection(self->monitor),
+          self->active->uid, self->active->object_path))
+  {
+    g_debug("ignoring Plasma 6 keyboard snapshot: no unique active graphical session");
+    return;
+  }
+
+  g_debug("received Plasma 6 input-sources snapshot: %s", line);
+
+  snapshot = g_variant_parse(G_VARIANT_TYPE(RCL_PLASMA6_BACKEND_SNAPSHOT_TYPE),
+                             line, NULL, NULL,
+                             &error);
+  if (!snapshot)
+  {
+    g_warning("invalid input-sources helper output: %s",
+              error ? error->message : "invalid GVariant");
+    g_clear_error(&error);
+    return;
+  }
+
+  g_variant_get(snapshot, "(@as@as@as&s&s)",
+                &layouts_v, &variants_v, &options_v,
+                &active_layout, &active_variant);
+  g_debug("Plasma 6 input-sources snapshot parsed successfully: "
+          "active=%s variant=%s",
+          active_layout, active_variant);
+  layouts = g_variant_dup_strv(layouts_v, &n_layouts);
+  variants = g_variant_dup_strv(variants_v, &n_variants);
+  options = g_variant_dup_strv(options_v, NULL);
+
+  if (n_layouts == 0 || n_layouts != n_variants)
+    goto out;
+
+  layout = g_strjoinv(",", layouts);
+  variant = g_strjoinv(",", variants);
+  if (strspn(variant, ",") == strlen(variant))
+    variant[0] = '\0';
+  option = g_strjoinv(",", options);
+
+  if (!rcl_xkb_value_is_valid(RCL_XKB_VALUE_LAYOUT, layout) ||
+      !rcl_xkb_value_is_valid(RCL_XKB_VALUE_VARIANT, variant) ||
+      !rcl_xkb_value_is_valid(RCL_XKB_VALUE_OPTIONS, option))
+  {
+    g_warning("ignoring invalid XKB values from Plasma 6 input-sources");
+    goto out;
+  }
+
+  /* Plasma 6 does not expose an XKB model setting. Preserve the model already
+   * configured by localed instead of clearing it on every source update. */
+  if (!rcl_locale_client_get_x11(&current_layout, &current_model,
+                                &current_variant, &current_options, &error))
+  {
+    g_debug("could not read current locale1 XKB settings: %s",
+            error ? error->message : "unknown error");
+    g_clear_error(&error);
+    goto out;
+  }
+
+  g_debug("synchronizing Plasma 6 input sources: layouts=%s variants=%s",
+          layout, variant);
+
+  if (g_strcmp0(current_layout, layout) != 0 ||
+      g_strcmp0(current_variant, variant) != 0 ||
+      g_strcmp0(current_options, option) != 0)
+  {
+    if (!rcl_locale_client_set_x11_keyboard(
+            layout, current_model ? current_model : "",
+            variant, option, &error))
+    {
+      g_warning("could not synchronize Plasma 6 XKB source list: %s",
+                error ? error->message : "unknown error");
+      g_clear_error(&error);
+    }
+  }
+  else
+    g_debug("Plasma 6 XKB source list is unchanged");
+
+
+  /* The X11 source list is the complete Plasma 6 list. The console keymap,
+   * however, follows only the currently selected XKB source. Do not ask
+   * localed to convert this call: that conversion would rewrite X11 settings
+   * and lose the complete per-user source list. */
+  console_keymap = plasma6_console_keymap_lookup(active_layout, active_variant);
+  if (console_keymap)
+  {
+    g_debug("synchronizing active Plasma 6 input source: %s+%s -> console keymap %s",
+            active_layout, active_variant, console_keymap);
+    if (!rcl_locale_client_set_vconsole_keyboard(
+            console_keymap, "", &error))
+    {
+      g_warning("could not synchronize active Plasma 6 console keymap: %s",
+                error ? error->message : "unknown error");
+      g_clear_error(&error);
+    }
+  }
+  else if (active_layout && *active_layout)
+    g_debug("no console keymap mapping for active Plasma 6 source %s+%s; "
+            "leaving rc.keymap unchanged", active_layout, active_variant);
+
+out:
+  g_free(layout);
+  g_free(variant);
+  g_free(option);
+  g_free(current_layout);
+  g_free(current_model);
+  g_free(current_variant);
+  g_free(current_options);
+  g_strfreev(layouts);
+  g_strfreev(variants);
+  g_strfreev(options);
+  g_clear_pointer(&layouts_v, g_variant_unref);
+  g_clear_pointer(&variants_v, g_variant_unref);
+  g_clear_pointer(&options_v, g_variant_unref);
+  g_variant_unref(snapshot);
+}
+#endif
+
 static void
 apply_plasma6_settings(RclPlasma6Backend *self, const gchar *line)
 {
@@ -189,6 +382,13 @@ apply_plasma6_settings(RclPlasma6Backend *self, const gchar *line)
     return;
   }
 
+#if HAVE_SYSTEM_SYNC
+  if (rcl_locale_client_is_sync_enabled())
+  {
+    sync_plasma6_settings(self, line);
+    return;
+  }
+#endif
   observe_plasma6_settings(line);
 }
 
