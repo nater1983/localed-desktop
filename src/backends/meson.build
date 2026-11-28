@@ -4,6 +4,7 @@ backend_common_sources = files(
   'backend-module.c',
   'backend-manager.c',
   'input-sources-helper.c',
+  'input-sources-protocol.c',
 )
 
 backend_modules = []
