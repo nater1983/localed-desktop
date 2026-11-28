@@ -2,13 +2,23 @@
 python = import('python').find_installation('python3')
 accounts_test = executable(
   'test-accounts-observation',
-  files('test-accounts-observation.c', '../src/rcl-accounts-service.c'),
+  files('test-accounts-observation.c', '../src/rcl-accounts-service.c', '../src/rcl-session.c') + locale_client_sources,
   include_directories: inc,
   dependencies: deps,
   c_args: ['-DRCL_LOCALE_TESTING'],
 )
 test('AccountsService language observation without locale1 calls',
   accounts_test, timeout: 30)
+
+if system_sync
+  locale_client_test = executable(
+    'test-locale-client',
+    files('test-locale-client.c') + locale_client_sources,
+    include_directories: inc,
+    dependencies: deps,
+  )
+  test('optional locale1 client defaults to observation', locale_client_test)
+endif
 
 # Per-desktop lifecycle tests retain direct source coverage.
 module_args = []
@@ -81,5 +91,7 @@ test('worker cannot be a managed companion', python,
   args: [cli_rejection, desktop_companion, '--session-worker=gnome', '--managed-companion'])
 test('managed companion cannot synchronize system defaults', python,
   args: [cli_rejection, desktop_companion, '--managed-companion', '--sync-system-defaults'])
-test('manual companion cannot synchronize system defaults', python,
-  args: [cli_rejection, desktop_companion, '--sync-system-defaults'])
+if not system_sync
+  test('manual companion cannot synchronize system defaults', python,
+    args: [cli_rejection, desktop_companion, '--sync-system-defaults'])
+endif
