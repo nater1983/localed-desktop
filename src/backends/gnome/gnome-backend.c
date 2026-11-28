@@ -5,8 +5,7 @@
  *
  * GNOME input-source backend. It discovers the active local GNOME session,
  * launches a per-user GSettings monitor, validates its XKB snapshot, and
- * synchronizes the resulting configuration through localed's trusted
- * authorized locale1 D-Bus interface.
+ * observes per-user preferences without modifying system defaults.
  */
 
 #include "config.h"
@@ -21,7 +20,6 @@
 #include <glib.h>
 
 #include "gnome-backend.h"
-#include "rcl-locale-client.h"
 #include "rcl-xkb-config.h"
 #include "rcl-session.h"
 #include "rcl-session-monitor.h"
@@ -50,7 +48,7 @@ struct _RclGnomeBackend
   GCancellable *settings_cancellable;
 
   gboolean stopping;
-  gboolean write_enabled;
+  gboolean monitor_enabled;
 
   ActiveSession *active;
   gchar *bound_id;
@@ -97,55 +95,8 @@ static gboolean helper_restart_cb(gpointer user_data);
 static void restart_settings_helper(RclGnomeBackend *self);
 
 
-typedef struct
-{
-  const gchar *layout;
-  const gchar *variant;
-  const gchar *keymap;
-} GnomeConsoleKeymap;
-
-static const GnomeConsoleKeymap gnome_console_keymaps[] =
-{
-  { "us", "", "us" },
-  { "gb", "", "uk" },
-  { "de", "", "de" },
-  { "fr", "", "fr" },
-  { "es", "", "es" },
-  { "it", "", "it" },
-  { "pt", "", "pt-latin1" },
-  { "ru", "", "ru" },
-  { "se", "", "se-latin1" },
-  { "no", "", "no-latin1" },
-  { "dk", "", "dk-latin1" },
-  { "nl", "", "nl" },
-  { "tr", "", "trq" },
-  { "pl", "", "pl" },
-  { "cz", "", "cz-lat2" },
-  { "fi", "", "fi" },
-  { "gr", "", "gr" },
-  { "il", "", "il" },
-  { "jp", "", "jp106" },
-  { "ua", "", "ua" },
-  { "ch", "de_nodeadkeys", "ch" },
-  { "ch", "fr", "ch-fr" },
-  { NULL, NULL, NULL }
-};
-
-static const gchar *
-gnome_console_keymap_lookup(const gchar *layout, const gchar *variant)
-{
-  guint i;
-
-  for (i = 0; gnome_console_keymaps[i].layout != NULL; i++)
-    if (g_strcmp0(layout, gnome_console_keymaps[i].layout) == 0 &&
-        g_strcmp0(variant ? variant : "", gnome_console_keymaps[i].variant) == 0)
-      return gnome_console_keymaps[i].keymap;
-
-  return NULL;
-}
-
 static void
-apply_gnome_settings(RclGnomeBackend *self, const gchar *line)
+observe_gnome_settings(const gchar *line)
 {
   GVariant *snapshot;
   GVariant *layouts_v = NULL;
@@ -153,28 +104,14 @@ apply_gnome_settings(RclGnomeBackend *self, const gchar *line)
   GVariant *options_v = NULL;
   const gchar *active_layout = NULL;
   const gchar *active_variant = NULL;
-  const gchar *console_keymap = NULL;
   gchar **layouts = NULL;
   gchar **variants = NULL;
   gchar **options = NULL;
   gchar *layout = NULL;
   gchar *variant = NULL;
   gchar *option = NULL;
-  gchar *current_layout = NULL;
-  gchar *current_model = NULL;
-  gchar *current_variant = NULL;
-  gchar *current_options = NULL;
   gsize n_layouts = 0, n_variants = 0;
   GError *error = NULL;
-
-  if (!self->write_enabled || !self->bound_path || !self->active || self->stopping ||
-      !rcl_session_is_unique_active_graphical(
-          rcl_session_monitor_get_connection(self->monitor),
-          self->active->uid, self->active->object_path))
-  {
-    g_debug("ignoring GNOME keyboard snapshot: no unique active graphical session");
-    return;
-  }
 
   g_debug("received GNOME input-sources snapshot: %s", line);
 
@@ -216,59 +153,13 @@ apply_gnome_settings(RclGnomeBackend *self, const gchar *line)
     goto out;
   }
 
-  /* GNOME does not expose an XKB model setting. Preserve the model already
-   * configured by localed instead of clearing it on every source update. */
-  if (!rcl_locale_client_get_x11(&current_layout, &current_model,
-                                &current_variant, &current_options, &error))
-  {
-    g_debug("could not read current locale1 XKB settings: %s",
-            error ? error->message : "unknown error");
-    g_clear_error(&error);
-    goto out;
-  }
-
-  g_debug("synchronizing GNOME input sources: layouts=%s variants=%s",
-          layout, variant);
-
-  if (!rcl_locale_client_set_x11_keyboard(
-            layout, current_model ? current_model : "",
-          variant, option, &error))
-  {
-    g_warning("could not synchronize GNOME XKB source list: %s",
-              error ? error->message : "unknown error");
-    g_clear_error(&error);
-  }
-
-
-  /* The X11 source list is the complete GNOME list. The console keymap,
-   * however, follows only the currently selected XKB source. Do not ask
-   * localed to convert this call: that conversion would rewrite X11 settings
-   * and lose the complete per-user source list. */
-  console_keymap = gnome_console_keymap_lookup(active_layout, active_variant);
-  if (console_keymap)
-  {
-    g_debug("synchronizing active GNOME input source: %s+%s -> console keymap %s",
-            active_layout, active_variant, console_keymap);
-    if (!rcl_locale_client_set_vconsole_keyboard(
-            console_keymap, "", &error))
-    {
-      g_warning("could not synchronize active GNOME console keymap: %s",
-                error ? error->message : "unknown error");
-      g_clear_error(&error);
-    }
-  }
-  else if (active_layout && *active_layout)
-    g_debug("no console keymap mapping for active GNOME source %s+%s; "
-            "leaving rc.keymap unchanged", active_layout, active_variant);
+  g_debug("observed GNOME input sources: layouts=%s variants=%s options=%s; "
+          "system keyboard defaults unchanged", layout, variant, option);
 
 out:
   g_free(layout);
   g_free(variant);
   g_free(option);
-  g_free(current_layout);
-  g_free(current_model);
-  g_free(current_variant);
-  g_free(current_options);
   g_strfreev(layouts);
   g_strfreev(variants);
   g_strfreev(options);
@@ -278,11 +169,34 @@ out:
   g_variant_unref(snapshot);
 }
 
+#ifdef RCL_BACKEND_TESTING
+void
+rcl_gnome_backend_test_observe(const gchar *line)
+{
+  observe_gnome_settings(line);
+}
+#endif
+
+static void
+apply_gnome_settings(RclGnomeBackend *self, const gchar *line)
+{
+  if (!self->monitor_enabled || !self->bound_path || !self->active || self->stopping ||
+      !rcl_session_is_unique_active_graphical(
+          rcl_session_monitor_get_connection(self->monitor),
+          self->active->uid, self->active->object_path))
+  {
+    g_debug("ignoring GNOME keyboard snapshot: no unique active graphical session");
+    return;
+  }
+
+  observe_gnome_settings(line);
+}
+
 /* Discovery-only, stopped or revoked instances must never run a helper. */
 static gboolean
 helper_can_run(RclGnomeBackend *self)
 {
-  return self->write_enabled && self->bound_path && self->active &&
+  return self->monitor_enabled && self->bound_path && self->active &&
          !self->stopping &&
          rcl_session_monitor_is_available(self->monitor);
 }
@@ -1032,7 +946,7 @@ monitor_invalidated(gpointer user_data)
     g_signal_emit(self, signals[SIGNAL_SESSIONS_INVALIDATED], 0);
   else
   {
-    self->write_enabled = FALSE;
+    self->monitor_enabled = FALSE;
     stop_settings_helper(self);
     g_signal_emit(self, signals[SIGNAL_ACTIVE_SESSION_CHANGED], 0,
                   FALSE, 0u, "", "", "", "", "");
@@ -1044,7 +958,7 @@ monitor_lost(gpointer user_data)
 {
   RclGnomeBackend *self = RCL_GNOME_BACKEND(user_data);
 
-  self->write_enabled = FALSE;
+  self->monitor_enabled = FALSE;
   stop_settings_helper(self);
   if (!self->bound_path)
     g_signal_emit(self, signals[SIGNAL_SESSIONS_CHANGED], 0, NULL);
@@ -1061,7 +975,7 @@ rcl_gnome_backend_stop(RclGnomeBackend *self)
 {
   g_return_if_fail(RCL_IS_GNOME_BACKEND(self));
   self->stopping = TRUE;
-  self->write_enabled = FALSE;
+  self->monitor_enabled = FALSE;
   rcl_session_monitor_stop(self->monitor);
   stop_settings_helper(self);
   active_session_free(self->active);
@@ -1169,19 +1083,19 @@ rcl_gnome_backend_iface_stop(RclBackend *backend)
   rcl_gnome_backend_stop(RCL_GNOME_BACKEND(backend));
 }
 static void
-rcl_gnome_backend_iface_set_write_enabled(RclBackend *backend, gboolean enabled)
+rcl_gnome_backend_iface_set_monitor_enabled(RclBackend *backend, gboolean enabled)
 {
   RclGnomeBackend *self = RCL_GNOME_BACKEND(backend);
   enabled = enabled && self->bound_path && !self->stopping;
   if (!enabled)
   {
-    self->write_enabled = FALSE;
+    self->monitor_enabled = FALSE;
     stop_settings_helper(self);
     return;
   }
-  if (self->write_enabled)
+  if (self->monitor_enabled)
     return;
-  self->write_enabled = TRUE;
+  self->monitor_enabled = TRUE;
   /* Discard queued data and request a fresh snapshot on ownership changes. */
   restart_settings_helper(self);
 }
@@ -1228,7 +1142,7 @@ rcl_gnome_backend_iface_init(RclBackendInterface *iface)
 {
   iface->start = rcl_gnome_backend_iface_start;
   iface->stop = rcl_gnome_backend_iface_stop;
-  iface->set_write_enabled = rcl_gnome_backend_iface_set_write_enabled;
+  iface->set_monitor_enabled = rcl_gnome_backend_iface_set_monitor_enabled;
   iface->bind_session = rcl_gnome_backend_iface_bind_session;
   iface->refresh = rcl_gnome_backend_iface_refresh;
 }
@@ -1238,6 +1152,6 @@ rcl_gnome_backend_new(void)
   RclGnomeBackend *self;
 
   self = g_object_new(RCL_TYPE_GNOME_BACKEND, NULL);
-  self->write_enabled = FALSE;
+  self->monitor_enabled = FALSE;
   return RCL_BACKEND(self);
 }
