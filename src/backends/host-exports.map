@@ -24,7 +24,6 @@
     rcl_session_monitor_set_invalidated;
     rcl_session_monitor_start;
     rcl_session_monitor_stop;
-    rcl_xkb_config_parse;
     rcl_xkb_value_is_valid;
   local:
     *;
