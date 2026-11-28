@@ -138,7 +138,7 @@ gnome_console_keymap_lookup(const gchar *layout, const gchar *variant)
 }
 
 static void
-apply_gnome_settings(RclGnomeBackend *self, const gchar *line)
+apply_gnome_settings(const gchar *line)
 {
   GVariant *snapshot;
   GVariant *layouts_v = NULL;
@@ -278,7 +278,7 @@ settings_helper_read_cb(GObject *source, GAsyncResult *result,
   if (line)
   {
     if (length > 0)
-      apply_gnome_settings(self, line);
+      apply_gnome_settings(line);
     settings_helper_read_next(self);
   }
   else
