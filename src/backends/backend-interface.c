@@ -17,13 +17,13 @@ void rcl_backend_stop(RclBackend *self) {
 }
 
 void
-rcl_backend_set_write_enabled(RclBackend *self, gboolean enabled)
+rcl_backend_set_monitor_enabled(RclBackend *self, gboolean enabled)
 {
   RclBackendInterface *iface;
   g_return_if_fail(RCL_IS_BACKEND(self));
   iface = RCL_BACKEND_GET_IFACE(self);
-  g_return_if_fail(iface->set_write_enabled != NULL);
-  iface->set_write_enabled(self, enabled);
+  g_return_if_fail(iface->set_monitor_enabled != NULL);
+  iface->set_monitor_enabled(self, enabled);
 }
 
 gboolean
