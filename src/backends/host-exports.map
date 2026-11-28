@@ -5,6 +5,7 @@
 {
   global:
     rcl_backend_get_type;
+    rcl_input_sources_write_snapshot;
     rcl_locale_client_get_x11;
     rcl_locale_client_set_x11_keyboard;
     rcl_locale_client_set_vconsole_keyboard;
