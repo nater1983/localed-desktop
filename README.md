@@ -11,7 +11,9 @@ The default is observation only. An administrator may explicitly launch it
 with `--sync-system-defaults` to opt into the historical automatic
 desktop-to-system synchronization policy. This is not standard locale1
 behavior. It can affect other users and consoles; do not enable it unless
-that is the desired system policy. There is no automatic service startup.
+that is the desired system policy. The companion does not install its own automatic service startup. Compatible
+localed versions can optionally discover and start it after acquiring locale1;
+that launch is observation-only.
 
 Keyboard synchronization uses authorized locale1 SetX11Keyboard and
 SetVConsoleKeyboard calls with conversion disabled. Language synchronization
@@ -38,7 +40,12 @@ Use plasma6 instead of gnome for Plasma 6, or none for AccountsService only.
 The selected backend is compiled in; simultaneous desktop backends and
 GModule loading are not part of this initial extraction.
 
-After installation, run the installed localed-desktop binary as root for
+With a compatible localed, install both projects into the same libexec directory
+and restart localed to enable automatic observation. Do not start a second
+companion manually. For independent operation, disable the core's automatic
+companion launch with --no-desktop-companion.
+
+Otherwise, run the installed localed-desktop binary as root for
 observation (the `localed-input-sources-helper` executable is launched with
 the selected session user's UID).
 For explicit opt-in synchronization, pass --sync-system-defaults.
