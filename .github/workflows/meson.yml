@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        backend: [none, gnome, plasma6]
+        backend: [none, gnome, plasma6, both]
         mode: [strict, sanitize]
 
     steps:
