@@ -1,10 +1,7 @@
 #include "config.h"
 #include <errno.h>
-#include <grp.h>
-#include <pwd.h>
 #include <gio/gio.h>
 #include "rcl-accounts-service.h"
-#include "rcl-session.h"
 
 #define ACCOUNTS_NAME "org.freedesktop.Accounts"
 #define USER_PREFIX "/org/freedesktop/Accounts/User"
@@ -18,32 +15,11 @@ struct _RclAccountsService {
   gulong connection_closed_id;
   guint reconnect_id;
   gboolean stopping;
+#ifdef RCL_LOCALE_TESTING
+  guint observed_languages;
+#endif
 };
 G_DEFINE_TYPE(RclAccountsService, rcl_accounts_service, G_TYPE_OBJECT)
-
-static gboolean uid_in_privileged_group(guint64 uid)
-{
-  struct passwd *pw;
-  struct group *gr;
-  gid_t *groups;
-  int ngroups = 16;
-  gboolean found = FALSE;
-  if (uid > G_MAXINT || !(pw = getpwuid((uid_t) uid)) ||
-      !(gr = getgrnam(PRIVILEGED_GROUP)))
-    return FALSE;
-  groups = g_new(gid_t, ngroups);
-  if (getgrouplist(pw->pw_name, pw->pw_gid, groups, &ngroups) < 0) {
-    groups = g_renew(gid_t, groups, ngroups);
-    if (getgrouplist(pw->pw_name, pw->pw_gid, groups, &ngroups) < 0) {
-      g_free(groups);
-      return FALSE;
-    }
-  }
-  for (int i = 0; i < ngroups; i++)
-    if (groups[i] == gr->gr_gid) { found = TRUE; break; }
-  g_free(groups);
-  return found;
-}
 
 static gboolean parse_uid(const gchar *text, guint64 *uid)
 {
@@ -64,44 +40,33 @@ static void properties_changed(GDBusConnection *connection, const gchar *sender,
   const gchar *path, const gchar *interface, const gchar *signal,
   GVariant *parameters, gpointer user_data)
 {
+  RclAccountsService *self = RCL_ACCOUNTS_SERVICE(user_data);
   const gchar *changed_interface, *language;
   guint64 uid;
   GVariant *changed = NULL, *invalidated = NULL, *value = NULL;
-  GError *error = NULL;
-
+  (void) connection;
   (void) sender;
-  (void) user_data;
-
-  if (!g_str_has_prefix(path, USER_PREFIX) ||
+  if (self->stopping || !path || !g_str_has_prefix(path, USER_PREFIX) ||
       g_strcmp0(interface, "org.freedesktop.DBus.Properties") ||
       g_strcmp0(signal, "PropertiesChanged"))
     return;
-  if (!parse_uid(path + strlen(USER_PREFIX), &uid)) return;
+  if (!parse_uid(path + strlen(USER_PREFIX), &uid) ||
+      !g_variant_is_of_type(parameters, G_VARIANT_TYPE("(sa{sv}as)")))
+    return;
   g_variant_get(parameters, "(&s@a{sv}@as)", &changed_interface, &changed, &invalidated);
   if (g_strcmp0(changed_interface, "org.freedesktop.Accounts.User")) goto out;
   value = g_variant_lookup_value(changed, "Language", G_VARIANT_TYPE_STRING);
   if (!value) goto out;
   language = g_variant_get_string(value, NULL);
   if (!*language || !g_utf8_validate(language, -1, NULL)) goto out;
-  /* Signals have no original caller credentials. This group check applies
-   * to the affected account and is not caller-based Polkit authorization. */
-  if (!uid_in_privileged_group(uid)) {
-    g_debug("ignoring AccountsService language change for uid %" G_GUINT64_FORMAT
-            ": account is not in group '%s'", uid, PRIVILEGED_GROUP);
-    goto out;
-  }
-  if (!rcl_session_uid_is_unique_active_local(connection, uid)) {
-    g_debug("ignoring AccountsService language change for uid %" G_GUINT64_FORMAT
-            ": no unambiguous active local user session", uid);
-    goto out;
-  }
-  if (!rcl_locale_client_set_language(language, &error)) {
-    g_warning("AccountsService locale bridge: %s",
-              error ? error->message : "unknown error");
-    g_clear_error(&error);
-  } else {
-    g_debug("processed AccountsService language change");
-  }
+  /* A property notification describes a per-user preference, not an
+   * authorized request to change the machine's locale. Never write system
+   * defaults or change the locale1 property in response to this signal. */
+#ifdef RCL_LOCALE_TESTING
+  self->observed_languages++;
+#endif
+  g_debug("observed AccountsService language change for uid %" G_GUINT64_FORMAT
+          "; system locale unchanged", uid);
 out:
   g_clear_pointer(&value, g_variant_unref);
   g_clear_pointer(&changed, g_variant_unref);
@@ -113,7 +78,6 @@ static void name_appeared(GDBusConnection *connection, const gchar *name,
 {
   RclAccountsService *self = RCL_ACCOUNTS_SERVICE(user_data);
   (void) name;
-
   if (self->subscription_id) return;
   self->subscription_id = g_dbus_connection_signal_subscribe(connection,
     ACCOUNTS_NAME, "org.freedesktop.DBus.Properties", "PropertiesChanged",
@@ -126,7 +90,6 @@ static void name_vanished(GDBusConnection *connection, const gchar *name,
 {
   RclAccountsService *self = RCL_ACCOUNTS_SERVICE(user_data);
   (void) name;
-
   if (self->subscription_id) {
     g_dbus_connection_signal_unsubscribe(connection, self->subscription_id);
     self->subscription_id = 0;
@@ -157,7 +120,6 @@ rcl_accounts_service_connection_closed(GDBusConnection *connection,
   RclAccountsService *self = RCL_ACCOUNTS_SERVICE(user_data);
 
   (void) remote_peer_vanished;
-
   if (connection != self->connection || self->stopping)
     return;
 
@@ -293,7 +255,17 @@ static void rcl_accounts_service_init(RclAccountsService *self) { (void) self; }
 
 RclAccountsService *rcl_accounts_service_new(void)
 {
-  RclAccountsService *self;
-  self = g_object_new(RCL_TYPE_ACCOUNTS_SERVICE, NULL);
-  return self;
+  return g_object_new(RCL_TYPE_ACCOUNTS_SERVICE, NULL);
 }
+
+#ifdef RCL_LOCALE_TESTING
+gboolean rcl_accounts_service_test_is_subscribed(RclAccountsService *self)
+{
+  return self->subscription_id != 0;
+}
+
+guint rcl_accounts_service_test_observed_languages(RclAccountsService *self)
+{
+  return self->observed_languages;
+}
+#endif
