@@ -2,6 +2,12 @@
 #include <errno.h>
 #include <gio/gio.h>
 #include "rcl-accounts-service.h"
+#if HAVE_SYSTEM_SYNC
+#include <grp.h>
+#include <pwd.h>
+#include "rcl-session.h"
+#include "rcl-locale-client.h"
+#endif
 
 #define ACCOUNTS_NAME "org.freedesktop.Accounts"
 #define USER_PREFIX "/org/freedesktop/Accounts/User"
@@ -20,6 +26,32 @@ struct _RclAccountsService {
 #endif
 };
 G_DEFINE_TYPE(RclAccountsService, rcl_accounts_service, G_TYPE_OBJECT)
+
+#if HAVE_SYSTEM_SYNC
+static gboolean uid_in_privileged_group(guint64 uid)
+{
+  struct passwd *pw;
+  struct group *gr;
+  gid_t *groups;
+  int ngroups = 16;
+  gboolean found = FALSE;
+  if (uid > G_MAXINT || !(pw = getpwuid((uid_t) uid)) ||
+      !(gr = getgrnam(PRIVILEGED_GROUP)))
+    return FALSE;
+  groups = g_new(gid_t, ngroups);
+  if (getgrouplist(pw->pw_name, pw->pw_gid, groups, &ngroups) < 0) {
+    groups = g_renew(gid_t, groups, ngroups);
+    if (getgrouplist(pw->pw_name, pw->pw_gid, groups, &ngroups) < 0) {
+      g_free(groups);
+      return FALSE;
+    }
+  }
+  for (int i = 0; i < ngroups; i++)
+    if (groups[i] == gr->gr_gid) { found = TRUE; break; }
+  g_free(groups);
+  return found;
+}
+#endif
 
 static gboolean parse_uid(const gchar *text, guint64 *uid)
 {
@@ -59,11 +91,26 @@ static void properties_changed(GDBusConnection *connection, const gchar *sender,
   if (!value) goto out;
   language = g_variant_get_string(value, NULL);
   if (!*language || !g_utf8_validate(language, -1, NULL)) goto out;
-  /* A property notification describes a per-user preference, not an
-   * authorized request to change the machine's locale. Never write system
-   * defaults or change the locale1 property in response to this signal. */
+  /* A property notification is a per-user preference, not a caller-
+   * authorized system locale request. Observation is the default. */
 #ifdef RCL_LOCALE_TESTING
   self->observed_languages++;
+#endif
+#if HAVE_SYSTEM_SYNC
+  if (rcl_locale_client_is_sync_enabled()) {
+    g_autoptr(GError) error = NULL;
+    /* The administrator explicitly enabled this policy. The notification
+     * is not a caller-authorized locale1 request from the affected user. */
+    if (uid_in_privileged_group(uid) &&
+        rcl_session_uid_is_unique_active_local(connection, uid)) {
+      if (!rcl_locale_client_set_language(language, &error))
+        g_warning("AccountsService locale bridge: %s",
+                  error ? error->message : "unknown error");
+      else
+        g_debug("processed AccountsService language change");
+      goto out;
+    }
+  }
 #endif
   g_debug("observed AccountsService language change for uid %" G_GUINT64_FORMAT
           "; system locale unchanged", uid);
