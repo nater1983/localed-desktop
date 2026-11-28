@@ -7,27 +7,25 @@ Polkit policy, and does not write system configuration files itself.
 
 ## Policy and scope
 
-The default is observation only. An administrator may explicitly launch it
-with `--sync-system-defaults` to opt into the historical automatic
-desktop-to-system synchronization policy. This is not standard locale1
-behavior. It can affect other users and consoles; do not enable it unless
-that is the desired system policy. The companion does not install its own automatic service startup. Compatible
-localed versions can discover and start `localed-input-sources-helper` after
-acquiring locale1; that launch is observation-only.
+Desktop integration is observation-only, matching the localed 0.3.3
+maintenance policy. Desktop keyboard changes and AccountsService language
+notifications describe per-user preferences, not authorized requests to change
+system defaults. The helper does not invoke locale1 setters or write system
+configuration files. Use explicit authorized localectl or locale1 requests
+for system changes. The previous `--sync-system-defaults` option is rejected
+with exit status 2 in every execution mode. The old `privileged-group` build
+option is accepted for compatibility but has no effect on observation.
 
-Keyboard synchronization uses authorized locale1 SetX11Keyboard and
-SetVConsoleKeyboard calls with conversion disabled. Language synchronization
-uses localed's nonstandard UpdateLocale extension to preserve other locale
-assignments; a service without this extension will reject that update.
-There is intentionally no fallback to SetLocale replacement behavior.
-AccountsService monitoring retains the privileged-group and unique active
-local account checks. Keyboard monitoring retains the original graphical
-session selection and helper privilege drop. No changes are requested from
-locale1 in observation mode.
+The companion does not install its own automatic service startup. Compatible
+localed versions can discover and start `localed-input-sources-helper` after
+acquiring locale1. Keyboard monitoring retains verified graphical session
+selection and the helper privilege drop. AccountsService notifications no
+longer require privileged-group membership or an active local session.
 
 ## Build
 
-Requires GLib/GIO/GModule >= 2.56, Meson, Ninja, and a C compiler. At runtime,
+Requires GLib/GIO/GModule >= 2.56, Meson, Ninja, and a C compiler. Tests
+require Python 3 and, for GNOME, glib-compile-schemas. At runtime,
 session monitoring requires elogind/logind, the selected desktop and
 setpriv (util-linux) for running the helper as the verified session user.
 
@@ -49,12 +47,15 @@ module. Missing or incompatible modules are skipped.
 The Phase 3 manager maintains separate discovery monitors and session-bound
 instances. The keyboard worker is enabled only for an unambiguous active
 local graphical session; competing sessions cannot concurrently own keyboard
-synchronization. The module ABI is internal (version 7); each module exports
+observation. The module ABI is internal (version 8); each module exports
 one descriptor query and contains its own session reader. The loader uses
 only fixed installation paths and checks root ownership and permissions
 before loading. Modules are resident until process exit to preserve static
 GTypes and callbacks. Install modules and helper from the same package
-version; older integrated Phase 3 modules are not compatible.
+version; older integrated Phase 3 and standalone ABI 7 modules are not compatible.
+The worker reserves its original stdout for serialized snapshots and sends
+ordinary diagnostics to stderr. GNOME selects the first MRU XKB source
+still present in the configured list, matching complete layout/variant IDs.
 
 With a compatible localed, install both projects into the same libexec directory
 and restart localed to enable automatic observation. Do not start a second
@@ -67,9 +68,8 @@ The supervisor runs as root and invokes the same executable with
 The worker cannot enable synchronization or run as root. The core starts the
 supervisor with `--managed-companion` in observation-only mode.
 For independent operation, run the installed `localed-input-sources-helper`
-as root; for explicit opt-in synchronization, pass `--sync-system-defaults`.
-Do not run the legacy integrated daemon and the companion with automatic
-synchronization enabled simultaneously. The helper retains its historical
+as root after disabling the core's automatic launch. Do not run the legacy
+integrated daemon and the companion simultaneously. The helper retains its historical
 name, `localed-input-sources-helper`; remove or upgrade any legacy integrated
 package before installing the companion to avoid conflicting ownership of
 that executable.
@@ -80,7 +80,10 @@ The root Meson file defines project configuration and dependencies.
 The single executable target is defined in `src/meson.build`, module
 targets in `src/backends/`, and tests in `tests/`. The module ABI tests load
 actual build-tree shared objects, validate descriptors and create multiple
-instances; only the test executable permits uninstalled module paths.
+instances; only dedicated test executables permit uninstalled module paths.
+Regression tests check stdout isolation, six GNOME MRU cases, AccountsService
+observation on a private bus without locale1 calls, keyboard observation and
+exact exit status 2 for rejected command-line combinations.
 
 To check every configuration with compiler warnings treated as errors:
 
@@ -118,5 +121,7 @@ is installed in the configured libexec directory. Remove any obsolete
 ## Provenance
 
 Extracted from nater1983/localed at 6c941f6560f9224f14c00663919dd7bd2cf6a691.
+Desktop maintenance fixes imported from localed branch 0.3.0 at
+403e12b5cb84e3fdff53939dfc8831fb8a3db85c (0.3.3 development).
 Original authorship and GPL licensing are retained. The standalone adapter,
 build and tests require independent validation before release.
