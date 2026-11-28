@@ -137,7 +137,7 @@ plasma6_console_keymap_lookup(const gchar *layout, const gchar *variant)
 }
 
 static void
-apply_plasma6_settings(RclPlasma6Backend *self, const gchar *line)
+apply_plasma6_settings(const gchar *line)
 {
   GVariant *snapshot;
   GVariant *layouts_v = NULL;
@@ -284,7 +284,7 @@ settings_helper_read_cb(GObject *source, GAsyncResult *result,
   if (line)
   {
     if (length > 0)
-      apply_plasma6_settings(self, line);
+      apply_plasma6_settings(line);
     settings_helper_read_next(self);
   }
   else
