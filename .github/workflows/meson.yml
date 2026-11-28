@@ -10,13 +10,14 @@ permissions:
 
 jobs:
   build:
-    name: ${{ matrix.backend }} / ${{ matrix.mode }}
+    name: ${{ matrix.backend }} / ${{ matrix.mode }} / sync=${{ matrix.system_sync }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         backend: [none, gnome, plasma6, both]
         mode: [strict, sanitize]
+        system_sync: ['false', 'true']
 
     steps:
       - uses: actions/checkout@v4
@@ -29,7 +30,7 @@ jobs:
       - name: Configure
         shell: bash
         run: |
-          options=(-Ddesktop-backend=${{ matrix.backend }} -Dtests=true -Dwerror=true)
+          options=(-Ddesktop-backend=${{ matrix.backend }} -Dtests=true -Dwerror=true -Dsystem-sync=${{ matrix.system_sync }})
           if [[ "${{ matrix.mode }}" == "sanitize" ]]; then
             options+=(-Dbuildtype=debug -Db_sanitize=address,undefined -Db_lundef=false)
           fi
@@ -49,6 +50,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: logs-${{ matrix.backend }}-${{ matrix.mode }}
+          name: logs-${{ matrix.backend }}-${{ matrix.mode }}-sync-${{ matrix.system_sync }}
           path: build/meson-logs/
           if-no-files-found: ignore
