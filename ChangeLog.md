@@ -18,7 +18,8 @@
 - Define internal module ABI version 7 with supervisor factory and unprivileged reader entry points, trusted installation paths and restricted host symbol exports.
 - Extend CI to the both configuration and add real shared-module loading and ABI validation tests.
 - Backport desktop fixes from localed branch 0.3.0 (0.3.3 development, 403e12b5cb84e3fdff53939dfc8831fb8a3db85c).
-- Make desktop keyboard and AccountsService language monitoring unconditionally observation-only; remove the locale1 synchronization bridge and reject the obsolete opt-in flag. Preserve the privileged-group build option only for compatibility.
-- Keep GModule discovery, session arbitration and privilege separation; rename the worker gate to monitor_enabled and bump the internal module ABI to 8 for the changed host API.
+- Make desktop keyboard and AccountsService language monitoring observation-only by default; exclude the optional locale1 synchronization bridge unless built with system-sync=true. Require the explicit administrator runtime flag, reject it for managed companions and workers, and retain the privileged-group check only for opt-in AccountsService synchronization.
+- Keep GModule discovery, session arbitration and privilege separation; rename the worker gate to monitor_enabled and use distinct internal module ABI versions 8 (observation-only build) and 9 (system-sync build) for the changed host API.
 - Reserve stdout for serialized snapshots and redirect ordinary GLib/stdio diagnostics to stderr; match GNOME MRU entries against the full configured XKB source IDs, including variants.
 - Add real GNOME module MRU and stdout isolation regressions, AccountsService signal tests on a private bus and keyboard observation tests. Replace deprecated should_fail tests with exact exit status checks.
+- Cover both system-sync settings in the strict and sanitizer CI matrix, and test the optional client with an invalid system-bus address.
