@@ -6,13 +6,8 @@
 #include <unistd.h>
 #include "rcl-accounts-service.h"
 #include "rcl-locale-client.h"
-#include "backends/backend-interface.h"
+#include "backends/backend-manager.h"
 #include "backends/input-sources-helper.h"
-#if HAVE_GNOME_BACKEND
-#include "backends/gnome/gnome-backend.h"
-#elif HAVE_PLASMA6_BACKEND
-#include "backends/plasma6/plasma6-backend.h"
-#endif
 
 static gboolean stop_loop(gpointer data)
 {
@@ -24,14 +19,14 @@ int main(int argc, char **argv)
 {
   gboolean sync = FALSE;
   gboolean debug = FALSE;
-  gboolean session_worker = FALSE;
+  g_autofree gchar *session_worker = NULL;
   gboolean managed_companion = FALSE;
   GOptionEntry options[] = {
     { "sync-system-defaults", 0, 0, G_OPTION_ARG_NONE, &sync,
       "Explicitly enable automatic system-wide synchronization (administrator policy)", NULL },
     { "debug", 'd', 0, G_OPTION_ARG_NONE, &debug, "Enable debug logging", NULL },
-    { "session-worker", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_NONE, &session_worker,
-      "Run the unprivileged input-source reader", NULL },
+    { "session-worker", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_STRING, &session_worker,
+      "Run the unprivileged input-source reader", "BACKEND" },
     { "managed-companion", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_NONE, &managed_companion,
       "Run under localed supervision", NULL },
     { NULL }
@@ -40,9 +35,9 @@ int main(int argc, char **argv)
   g_autoptr(GOptionContext) context = g_option_context_new("- optional desktop locale integration");
   g_autoptr(GMainLoop) loop = NULL;
   g_autoptr(RclAccountsService) accounts = NULL;
-  RclBackend *backend = NULL;
+  RclBackendManager *manager = NULL;
+  const gchar *const backend_ids[] = { "gnome", "plasma6", NULL };
   guint sigint, sigterm;
-  int status = 0;
 
   g_option_context_add_main_entries(context, options, NULL);
   if (!g_option_context_parse(context, &argc, &argv, &error) || argc != 1) {
@@ -54,7 +49,7 @@ int main(int argc, char **argv)
       g_printerr("Session workers require an unprivileged user and cannot synchronize system defaults.\n");
       return 2;
     }
-    return rcl_input_sources_helper_run();
+    return rcl_input_sources_helper_run(session_worker);
   }
   if (managed_companion && sync) {
     g_printerr("Managed companion runs in observation mode only.\n");
@@ -76,26 +71,27 @@ int main(int argc, char **argv)
               error ? error->message : "system bus unavailable");
     g_clear_error(&error);
   }
-#if HAVE_GNOME_BACKEND
-  backend = rcl_gnome_backend_new();
-#elif HAVE_PLASMA6_BACKEND
-  backend = rcl_plasma6_backend_new();
-#endif
-  if (backend && !rcl_backend_start(backend, &error)) {
-    g_warning("Desktop backend start failed: %s", error ? error->message : "unknown error");
-    status = 1;
-    goto out;
+  manager = rcl_backend_manager_new();
+  for (guint i = 0; backend_ids[i]; i++) {
+    if (rcl_backend_manager_load(manager, backend_ids[i], &error))
+      g_message("Loaded desktop backend module: %s", backend_ids[i]);
+    else {
+      g_debug("Desktop backend %s unavailable: %s", backend_ids[i],
+              error ? error->message : "unknown error");
+      g_clear_error(&error);
+    }
+  }
+  if (!rcl_backend_manager_start(manager, &error)) {
+    g_debug("Desktop backend startup pending: %s",
+            error ? error->message : "monitor reconnect pending");
+    g_clear_error(&error);
   }
   sigint = g_unix_signal_add(SIGINT, stop_loop, loop);
   sigterm = g_unix_signal_add(SIGTERM, stop_loop, loop);
   g_main_loop_run(loop);
   g_source_remove(sigint);
   g_source_remove(sigterm);
-out:
-  if (backend) {
-    rcl_backend_stop(backend);
-    g_object_unref(backend);
-  }
+  rcl_backend_manager_free(manager);
   rcl_accounts_service_stop(accounts);
-  return status;
+  return 0;
 }
