@@ -12,8 +12,8 @@ with `--sync-system-defaults` to opt into the historical automatic
 desktop-to-system synchronization policy. This is not standard locale1
 behavior. It can affect other users and consoles; do not enable it unless
 that is the desired system policy. The companion does not install its own automatic service startup. Compatible
-localed versions can optionally discover and start it after acquiring locale1;
-that launch is observation-only.
+localed versions can discover and start `localed-input-sources-helper` after
+acquiring locale1; that launch is observation-only.
 
 Keyboard synchronization uses authorized locale1 SetX11Keyboard and
 SetVConsoleKeyboard calls with conversion disabled. Language synchronization
@@ -45,10 +45,13 @@ and restart localed to enable automatic observation. Do not start a second
 companion manually. For independent operation, disable the core's automatic
 companion launch with --no-desktop-companion.
 
-Otherwise, run the installed localed-desktop binary as root for
-observation (the `localed-input-sources-helper` executable is launched with
-the selected session user's UID).
-For explicit opt-in synchronization, pass --sync-system-defaults.
+The project installs exactly one executable, `localed-input-sources-helper`.
+The supervisor runs as root and invokes the same executable with
+`--session-worker` after dropping to the verified session user's UID and GID.
+The worker cannot enable synchronization or run as root. The core starts the
+supervisor with `--managed-companion` in observation-only mode.
+For independent operation, run the installed `localed-input-sources-helper`
+as root; for explicit opt-in synchronization, pass `--sync-system-defaults`.
 Do not run the legacy integrated daemon and the companion with automatic
 synchronization enabled simultaneously. The helper retains its historical
 name, `localed-input-sources-helper`; remove or upgrade any legacy integrated
@@ -58,7 +61,7 @@ that executable.
 ### Build layout and validation
 
 The root Meson file defines project configuration and dependencies.
-Daemon and helper targets are defined in `src/meson.build`, selected
+The single executable target is defined in `src/meson.build`, selected
 backend sources in `src/backends/`, and tests in `tests/`.
 
 To check every configuration with compiler warnings treated as errors:
@@ -89,9 +92,10 @@ done
 
 GitHub Actions runs both checks for each backend on Ubuntu. These tests
 do not replace live integration testing on Slackware with elogind and
-the corresponding desktop. The build tree places the daemon and helper
-under `build/src/` and test binaries under `build/tests/`; installed
-executables remain in the configured libexec directory.
+the corresponding desktop. The build tree places `localed-input-sources-helper`
+under `build/src/` and test binaries under `build/tests/`. Only the helper
+is installed in the configured libexec directory. Remove any obsolete
+`localed-desktop` executable left over from an earlier development install.
 
 ## Provenance
 
