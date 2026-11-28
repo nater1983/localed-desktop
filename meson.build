@@ -43,11 +43,11 @@ prefix = get_option('prefix')
 libexecdir = get_option('libexecdir')
 localedir = get_option('localedir')
 
-input_sources_helper = join_paths(
-  prefix,
-  libexecdir,
-  'localed-input-sources-helper',
-)
+helper_dir = libexecdir
+if not helper_dir.startswith('/')
+  helper_dir = join_paths(prefix, helper_dir)
+endif
+input_sources_helper = join_paths(helper_dir, 'localed-input-sources-helper')
 
 # Configuration header
 
