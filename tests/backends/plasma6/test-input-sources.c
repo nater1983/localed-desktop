@@ -103,6 +103,16 @@ test_plasma6_backend_start_stop(void)
   g_object_unref(bus);
 }
 
+static void
+test_observation(void)
+{
+  g_test_expect_message(NULL, G_LOG_LEVEL_DEBUG, "received Plasma 6 input-sources snapshot:*");
+  g_test_expect_message(NULL, G_LOG_LEVEL_DEBUG, "Plasma 6 input-sources snapshot parsed successfully:*");
+  g_test_expect_message(NULL, G_LOG_LEVEL_DEBUG, "observed Plasma 6 input sources:*system keyboard defaults unchanged");
+  rcl_plasma6_backend_test_observe("(['us', 'es'], ['', ''], @as [], 'es', '')");
+  g_test_assert_expected_messages();
+}
+
 int
 main(int argc, char **argv)
 {
@@ -113,5 +123,6 @@ main(int argc, char **argv)
                   test_plasma6_snapshot_format);
   g_test_add_func("/plasma6/backend-start-stop",
                   test_plasma6_backend_start_stop);
+  g_test_add_func("/plasma6/observation", test_observation);
   return g_test_run();
 }
