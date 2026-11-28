@@ -7,20 +7,36 @@ Polkit policy, and does not write system configuration files itself.
 
 ## Policy and scope
 
-Desktop integration is observation-only, matching the localed 0.3.3
+Desktop integration is observation-only by default, matching the localed 0.3.3
 maintenance policy. Desktop keyboard changes and AccountsService language
-notifications describe per-user preferences, not authorized requests to change
-system defaults. The helper does not invoke locale1 setters or write system
-configuration files. Use explicit authorized localectl or locale1 requests
-for system changes. The previous `--sync-system-defaults` option is rejected
-with exit status 2 in every execution mode. The old `privileged-group` build
-option is accepted for compatibility but has no effect on observation.
+notifications describe per-user preferences, not caller-authorized requests to
+change system defaults. Use explicit authorized localectl or locale1 requests
+for system changes.
+
+Administrators who need the historical desktop-to-system policy can build
+with `-Dsystem-sync=true` (default: false). This compiles the optional locale1
+client and synchronization paths. It does not activate them: an administrator
+must also start the standalone helper as root with `--sync-system-defaults`.
+Disable the core's automatic companion launch before doing so. Managed
+companions and unprivileged workers always reject this flag. Builds without
+system-sync reject it with exit status 2.
+
+The optional bridge makes locale1 calls as the privileged supervisor, not as
+the original desktop user. It is an explicit administrator policy, not an
+extension of the original user's Polkit authorization. Keyboard changes use
+SetX11Keyboard and SetVConsoleKeyboard without conversion; language changes
+use the localed UpdateLocale extension without a SetLocale fallback. The
+AccountsService synchronization path requires the configured privileged group
+(default wheel) and an unambiguous active local user session. Observation
+itself does not require group membership or an active session for
+AccountsService notifications. The helper never writes configuration files
+directly.
 
 The companion does not install its own automatic service startup. Compatible
 localed versions can discover and start `localed-input-sources-helper` after
-acquiring locale1. Keyboard monitoring retains verified graphical session
-selection and the helper privilege drop. AccountsService notifications no
-longer require privileged-group membership or an active local session.
+acquiring locale1. Automatic startup remains observation-only, regardless
+of build options. Keyboard monitoring retains verified graphical session
+selection and the helper privilege drop.
 
 ## Build
 
@@ -47,12 +63,12 @@ module. Missing or incompatible modules are skipped.
 The Phase 3 manager maintains separate discovery monitors and session-bound
 instances. The keyboard worker is enabled only for an unambiguous active
 local graphical session; competing sessions cannot concurrently own keyboard
-observation. The module ABI is internal (version 8); each module exports
+observation. The module ABI is internal (version 8 without system-sync, version 9 with it); each module exports
 one descriptor query and contains its own session reader. The loader uses
 only fixed installation paths and checks root ownership and permissions
 before loading. Modules are resident until process exit to preserve static
 GTypes and callbacks. Install modules and helper from the same package
-version; older integrated Phase 3 and standalone ABI 7 modules are not compatible.
+version and feature configuration; older integrated Phase 3 and standalone ABI 7 modules are not compatible.
 The worker reserves its original stdout for serialized snapshots and sends
 ordinary diagnostics to stderr. GNOME selects the first MRU XKB source
 still present in the configured list, matching complete layout/variant IDs.
@@ -68,7 +84,8 @@ The supervisor runs as root and invokes the same executable with
 The worker cannot enable synchronization or run as root. The core starts the
 supervisor with `--managed-companion` in observation-only mode.
 For independent operation, run the installed `localed-input-sources-helper`
-as root after disabling the core's automatic launch. Do not run the legacy
+as root after disabling the core's automatic launch. With system-sync built in,
+add `--sync-system-defaults` only when automatic system changes are desired. Do not run the legacy
 integrated daemon and the companion simultaneously. The helper retains its historical
 name, `localed-input-sources-helper`; remove or upgrade any legacy integrated
 package before installing the companion to avoid conflicting ownership of
@@ -111,7 +128,10 @@ for backend in none gnome plasma6 both; do
 done
 ```
 
-GitHub Actions runs both checks for each backend on Ubuntu. These tests
+GitHub Actions runs both checks for every backend and both system-sync
+settings on Ubuntu (16 configurations). To test optional synchronization
+support locally, use a separate build directory with `-Dsystem-sync=true`.
+The client tests use an invalid bus address, never the host locale1 service. These tests
 do not replace live integration testing on Slackware with elogind and
 the corresponding desktop. The build tree places `localed-input-sources-helper`
 under `build/src/` and test binaries under `build/tests/`. Only the helper
