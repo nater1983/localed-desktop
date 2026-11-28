@@ -88,13 +88,6 @@ endif
 # Build summary
 
 summary({
-  'GLib': glib_dep.version(),
-  'GIO': gio_dep.version(),
-  'GIO Unix': gio_unix_dep.version(),
-  'GModule': gmodule_dep.version(),
-}, section: 'Dependencies')
-
-summary({
   'Prefix': prefix,
   'Libexec directory': libexecdir,
   'Locale directory': localedir,
