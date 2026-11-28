@@ -36,7 +36,6 @@ add_project_arguments(
 # Build options
 
 desktop_backend = get_option('desktop-backend')
-privileged_group = get_option('privileged-group')
 enable_tests = get_option('tests')
 
 # Installation paths
@@ -63,7 +62,6 @@ conf = configuration_data()
 
 conf.set_quoted('PACKAGE_VERSION', meson.project_version())
 conf.set_quoted('LOCALEDIR', join_paths(prefix, localedir))
-conf.set_quoted('PRIVILEGED_GROUP', privileged_group)
 conf.set_quoted('RCL_INPUT_SOURCES_HELPER', input_sources_helper)
 
 conf.set_quoted('RCL_BACKEND_MODULE_DIR', backend_module_dir)
@@ -97,6 +95,5 @@ summary({
 
 summary({
   'Desktop backend': desktop_backend,
-  'Privileged group': privileged_group,
   'Tests': enable_tests,
 }, section: 'Configuration', bool_yn: true)
