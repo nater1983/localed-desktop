@@ -7,6 +7,12 @@ common_sources = files(
   'rcl-xkb-config.c',
 )
 
+locale_client_sources = []
+if system_sync
+  locale_client_sources = files('rcl-locale-client.c')
+  common_sources += locale_client_sources
+endif
+
 subdir('backends')
 
 common_sources += backend_common_sources
