@@ -27,18 +27,34 @@ locale1 in observation mode.
 
 ## Build
 
-Requires GLib/GIO >= 2.56, Meson, Ninja, and a C compiler. At runtime,
+Requires GLib/GIO/GModule >= 2.56, Meson, Ninja, and a C compiler. At runtime,
 session monitoring requires elogind/logind, the selected desktop and
 setpriv (util-linux) for running the helper as the verified session user.
 
-    meson setup build -Ddesktop-backend=gnome -Dtests=true
+    meson setup build --prefix=/usr --libdir=lib64 --libexecdir=/usr/libexec \
+      -Ddesktop-backend=both -Dtests=true
     meson compile -C build
     meson test -C build --print-errorlogs
     meson install -C build
 
-Use plasma6 instead of gnome for Plasma 6, or none for AccountsService only.
-The selected backend is compiled in; simultaneous desktop backends and
-GModule loading are not part of this initial extraction.
+The `desktop-backend` build option controls which modules are installed:
+`gnome`, `plasma6`, `both`, or `none` (default). With the Slackware paths
+above, `both` installs `gnome.so` and `plasma.so` in
+`/usr/lib64/localed/backends/`. The helper executable is independent of
+that option and discovers either installed module at startup. With no
+modules installed it retains AccountsService monitoring only. Restart the
+helper (or its supervising localed daemon) after installing or replacing a
+module. Missing or incompatible modules are skipped.
+
+The Phase 3 manager maintains separate discovery monitors and session-bound
+instances. The keyboard worker is enabled only for an unambiguous active
+local graphical session; competing sessions cannot concurrently own keyboard
+synchronization. The module ABI is internal (version 7); each module exports
+one descriptor query and contains its own session reader. The loader uses
+only fixed installation paths and checks root ownership and permissions
+before loading. Modules are resident until process exit to preserve static
+GTypes and callbacks. Install modules and helper from the same package
+version; older integrated Phase 3 modules are not compatible.
 
 With a compatible localed, install both projects into the same libexec directory
 and restart localed to enable automatic observation. Do not start a second
@@ -47,7 +63,7 @@ companion launch with --no-desktop-companion.
 
 The project installs exactly one executable, `localed-input-sources-helper`.
 The supervisor runs as root and invokes the same executable with
-`--session-worker` after dropping to the verified session user's UID and GID.
+`--session-worker=gnome` or `--session-worker=plasma6` after dropping to the verified session user's UID and GID.
 The worker cannot enable synchronization or run as root. The core starts the
 supervisor with `--managed-companion` in observation-only mode.
 For independent operation, run the installed `localed-input-sources-helper`
@@ -61,13 +77,15 @@ that executable.
 ### Build layout and validation
 
 The root Meson file defines project configuration and dependencies.
-The single executable target is defined in `src/meson.build`, selected
-backend sources in `src/backends/`, and tests in `tests/`.
+The single executable target is defined in `src/meson.build`, module
+targets in `src/backends/`, and tests in `tests/`. The module ABI tests load
+actual build-tree shared objects, validate descriptors and create multiple
+instances; only the test executable permits uninstalled module paths.
 
 To check every configuration with compiler warnings treated as errors:
 
 ```sh
-for backend in none gnome plasma6; do
+for backend in none gnome plasma6 both; do
   meson setup "build-strict-$backend" \
     -Ddesktop-backend="$backend" -Dtests=true -Dwerror=true &&
   meson compile -C "build-strict-$backend" &&
@@ -78,7 +96,7 @@ done
 To run AddressSanitizer (including leak detection) and UndefinedBehaviorSanitizer:
 
 ```sh
-for backend in none gnome plasma6; do
+for backend in none gnome plasma6 both; do
   meson setup "build-asan-$backend" \
     -Ddesktop-backend="$backend" -Dtests=true -Dwerror=true \
     -Dbuildtype=debug -Db_sanitize=address,undefined -Db_lundef=false &&
