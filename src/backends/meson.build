@@ -1,4 +1,4 @@
-# Shared backend interface and helper entry point
+# Shared backend interface and session-worker entry point
 
 backend_common_sources = files('backend-interface.c')
 helper_main_sources = files('input-sources-helper.c')
