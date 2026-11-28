@@ -7,7 +7,6 @@
 #pragma once
 
 #include <gio/gio.h>
-#include "rcl-locale-client.h"
 #include "../backend-interface.h"
 
 /* Helper snapshot: layouts, variants, options, active layout, active variant. */
@@ -33,5 +32,9 @@ gboolean rcl_gnome_backend_get_active_session(RclGnomeBackend *self,
                                                gchar **seat,
                                                gchar **session_type,
                                                gchar **desktop);
+
+#ifdef RCL_BACKEND_TESTING
+void rcl_gnome_backend_test_observe(const gchar *line);
+#endif
 
 G_END_DECLS
