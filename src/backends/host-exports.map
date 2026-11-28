@@ -5,10 +5,7 @@
 {
   global:
     rcl_backend_get_type;
-    rcl_locale_client_is_sync_enabled;
-    rcl_locale_client_get_x11;
-    rcl_locale_client_set_x11_keyboard;
-    rcl_locale_client_set_vconsole_keyboard;
+@SYSTEM_SYNC_EXPORTS@
     rcl_input_sources_write_snapshot;
     rcl_session_find_bus_address;
     rcl_session_get_by_pid;
