@@ -28,7 +28,7 @@ executable(
 
 if desktop_backend != 'none'
   executable(
-    'localed-desktop-input-sources-helper',
+    'localed-input-sources-helper',
     helper_main_sources + helper_sources,
     include_directories: inc,
     dependencies: deps,
