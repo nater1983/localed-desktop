@@ -11,10 +11,12 @@ backend_modules = []
 host_export_conf = configuration_data()
 sync_exports = ''
 if system_sync
-  sync_exports = '    rcl_locale_client_is_sync_enabled;\n' + \
-                 '    rcl_locale_client_get_x11;\n' + \
-                 '    rcl_locale_client_set_x11_keyboard;\n' + \
-                 '    rcl_locale_client_set_vconsole_keyboard;'
+  sync_exports = '\n'.join([
+    '    rcl_locale_client_is_sync_enabled;',
+    '    rcl_locale_client_get_x11;',
+    '    rcl_locale_client_set_x11_keyboard;',
+    '    rcl_locale_client_set_vconsole_keyboard;',
+  ])
 endif
 host_export_conf.set('SYSTEM_SYNC_EXPORTS', sync_exports)
 host_export_map = configure_file(
