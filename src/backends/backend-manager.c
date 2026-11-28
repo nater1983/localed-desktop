@@ -24,7 +24,7 @@ session_claim_free(gpointer data)
   {
     if (claim->readiness_handler)
       g_signal_handler_disconnect(claim->instance, claim->readiness_handler);
-    rcl_backend_set_write_enabled(claim->instance, FALSE);
+    rcl_backend_set_monitor_enabled(claim->instance, FALSE);
     rcl_backend_stop(claim->instance);
     g_clear_object(&claim->instance);
   }
@@ -66,11 +66,11 @@ set_owner(RclBackendManager *self, RclBackend *owner)
   if (self->owner == owner)
     return;
   if (self->owner)
-    rcl_backend_set_write_enabled(self->owner, FALSE);
+    rcl_backend_set_monitor_enabled(self->owner, FALSE);
   self->owner = owner;
   if (owner)
-    rcl_backend_set_write_enabled(owner, TRUE);
-  g_debug("desktop keyboard write owner: %s",
+    rcl_backend_set_monitor_enabled(owner, TRUE);
+  g_debug("desktop keyboard observation owner: %s",
           owner ? G_OBJECT_TYPE_NAME(owner) : "none");
 }
 
@@ -180,7 +180,7 @@ reconcile_cb(gpointer data)
 
   /* A debounce only coalesces events; it cannot certify that the
    * independent discovery reports are current. Refresh every configured
-   * monitor in this round, with writes disabled until it completes. */
+   * monitor in this round, with observation disabled until it completes. */
   self->reconciling = TRUE;
   self->invalidated_during_reconcile = FALSE;
   set_owner(self, NULL);
@@ -206,7 +206,7 @@ reconcile_cb(gpointer data)
       g_hash_table_size(self->reported) == g_hash_table_size(self->backends) &&
       candidate->instance)
   {
-    /* A readiness report from a previous transition cannot grant writes. */
+    /* A readiness report from a previous transition cannot enable observation. */
     candidate->ready = FALSE;
     rcl_backend_refresh(candidate->instance);
     if (candidate->ready && !self->invalidated_during_reconcile)
