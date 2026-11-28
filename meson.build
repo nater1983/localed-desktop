@@ -15,11 +15,13 @@ project(
 glib_dep = dependency('glib-2.0', version: '>= 2.56')
 gio_dep = dependency('gio-2.0', version: '>= 2.56')
 gio_unix_dep = dependency('gio-unix-2.0', version: '>= 2.56')
+gmodule_dep = dependency('gmodule-2.0', version: '>= 2.56')
 
 deps = [
   glib_dep,
   gio_dep,
   gio_unix_dep,
+  gmodule_dep,
 ]
 
 # Compiler arguments
@@ -49,6 +51,12 @@ if not helper_dir.startswith('/')
 endif
 input_sources_helper = join_paths(helper_dir, 'localed-input-sources-helper')
 
+backend_module_dir = get_option('libdir')
+if not backend_module_dir.startswith('/')
+  backend_module_dir = join_paths(prefix, backend_module_dir)
+endif
+backend_module_dir = join_paths(backend_module_dir, 'localed', 'backends')
+
 # Configuration header
 
 conf = configuration_data()
@@ -58,8 +66,7 @@ conf.set_quoted('LOCALEDIR', join_paths(prefix, localedir))
 conf.set_quoted('PRIVILEGED_GROUP', privileged_group)
 conf.set_quoted('RCL_INPUT_SOURCES_HELPER', input_sources_helper)
 
-conf.set10('HAVE_GNOME_BACKEND', desktop_backend == 'gnome')
-conf.set10('HAVE_PLASMA6_BACKEND', desktop_backend == 'plasma6')
+conf.set_quoted('RCL_BACKEND_MODULE_DIR', backend_module_dir)
 
 configure_file(
   output: 'config.h',
@@ -84,6 +91,7 @@ summary({
   'GLib': glib_dep.version(),
   'GIO': gio_dep.version(),
   'GIO Unix': gio_unix_dep.version(),
+  'GModule': gmodule_dep.version(),
 }, section: 'Dependencies')
 
 summary({
@@ -91,6 +99,7 @@ summary({
   'Libexec directory': libexecdir,
   'Locale directory': localedir,
   'Input sources helper': input_sources_helper,
+  'Backend modules': backend_module_dir,
 }, section: 'Installation paths')
 
 summary({
