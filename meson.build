@@ -37,6 +37,8 @@ add_project_arguments(
 
 desktop_backend = get_option('desktop-backend')
 enable_tests = get_option('tests')
+system_sync = get_option('system-sync')
+privileged_group = get_option('privileged-group')
 
 # Installation paths
 
@@ -60,6 +62,8 @@ backend_module_dir = join_paths(backend_module_dir, 'localed', 'backends')
 
 conf = configuration_data()
 
+conf.set10('HAVE_SYSTEM_SYNC', system_sync)
+conf.set_quoted('PRIVILEGED_GROUP', privileged_group)
 conf.set_quoted('PACKAGE_VERSION', meson.project_version())
 conf.set_quoted('LOCALEDIR', join_paths(prefix, localedir))
 conf.set_quoted('RCL_INPUT_SOURCES_HELPER', input_sources_helper)
@@ -95,5 +99,6 @@ summary({
 
 summary({
   'Desktop backend': desktop_backend,
+  'System synchronization support': system_sync,
   'Tests': enable_tests,
 }, section: 'Configuration', bool_yn: true)
