@@ -30,3 +30,13 @@ if desktop_backend != 'none'
     timeout: 30,
   )
 endif
+
+# CLI dispatch must reject conflicting worker/supervisor modes without
+# opening the system or session bus, regardless of the test runner UID.
+test('companion command line', desktop_companion, args: ['--help'])
+test('worker cannot synchronize system defaults', desktop_companion,
+  args: ['--session-worker', '--sync-system-defaults'], should_fail: true)
+test('worker cannot be a managed companion', desktop_companion,
+  args: ['--session-worker', '--managed-companion'], should_fail: true)
+test('managed companion cannot synchronize system defaults', desktop_companion,
+  args: ['--managed-companion', '--sync-system-defaults'], should_fail: true)
