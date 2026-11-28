@@ -1,0 +1,54 @@
+name: Meson build and tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.backend }} / ${{ matrix.mode }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [none, gnome, plasma6]
+        mode: [strict, sanitize]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc pkg-config meson ninja-build libglib2.0-dev dbus
+
+      - name: Configure
+        shell: bash
+        run: |
+          options=(-Ddesktop-backend=${{ matrix.backend }} -Dtests=true -Dwerror=true)
+          if [[ "${{ matrix.mode }}" == "sanitize" ]]; then
+            options+=(-Dbuildtype=debug -Db_sanitize=address,undefined -Db_lundef=false)
+          fi
+          meson setup build "${options[@]}"
+
+      - name: Compile
+        run: meson compile -C build
+
+      - name: Test
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+          G_SLICE: always-malloc
+        run: meson test -C build --print-errorlogs
+
+      - name: Upload test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-${{ matrix.backend }}-${{ matrix.mode }}
+          path: build/meson-logs/
+          if-no-files-found: ignore
