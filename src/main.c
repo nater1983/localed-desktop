@@ -7,6 +7,7 @@
 #include "rcl-accounts-service.h"
 #include "rcl-locale-client.h"
 #include "backends/backend-interface.h"
+#include "backends/input-sources-helper.h"
 #if HAVE_GNOME_BACKEND
 #include "backends/gnome/gnome-backend.h"
 #elif HAVE_PLASMA6_BACKEND
@@ -23,10 +24,16 @@ int main(int argc, char **argv)
 {
   gboolean sync = FALSE;
   gboolean debug = FALSE;
+  gboolean session_worker = FALSE;
+  gboolean managed_companion = FALSE;
   GOptionEntry options[] = {
     { "sync-system-defaults", 0, 0, G_OPTION_ARG_NONE, &sync,
       "Explicitly enable automatic system-wide synchronization (administrator policy)", NULL },
     { "debug", 'd', 0, G_OPTION_ARG_NONE, &debug, "Enable debug logging", NULL },
+    { "session-worker", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_NONE, &session_worker,
+      "Run the unprivileged input-source reader", NULL },
+    { "managed-companion", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_NONE, &managed_companion,
+      "Run under localed supervision", NULL },
     { NULL }
   };
   g_autoptr(GError) error = NULL;
@@ -42,6 +49,17 @@ int main(int argc, char **argv)
     g_printerr("%s\n", error ? error->message : "Unexpected argument");
     return 2;
   }
+  if (session_worker) {
+    if (sync || managed_companion || getuid() == 0 || geteuid() == 0) {
+      g_printerr("Session workers require an unprivileged user and cannot synchronize system defaults.\n");
+      return 2;
+    }
+    return rcl_input_sources_helper_run();
+  }
+  if (managed_companion && sync) {
+    g_printerr("Managed companion runs in observation mode only.\n");
+    return 2;
+  }
   if (geteuid() != 0) {
     g_printerr("Administrator privileges required to launch helpers under the verified session UID.\n");
     return 1;
@@ -49,7 +67,7 @@ int main(int argc, char **argv)
   if (debug)
     g_setenv("G_MESSAGES_DEBUG", "all", TRUE);
   rcl_locale_client_set_sync(sync);
-  g_message("localed-desktop %s: %s", PACKAGE_VERSION,
+  g_message("localed-input-sources-helper %s: %s", PACKAGE_VERSION,
             sync ? "explicit administrator synchronization enabled" : "observation only");
   loop = g_main_loop_new(NULL, FALSE);
   accounts = rcl_accounts_service_new();
