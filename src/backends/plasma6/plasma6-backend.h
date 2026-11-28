@@ -6,7 +6,6 @@
 #pragma once
 
 #include <gio/gio.h>
-#include "rcl-locale-client.h"
 #include "../backend-interface.h"
 
 /* Shared helper snapshot: layouts, variants, options, active layout, active variant. */
@@ -30,5 +29,9 @@ gboolean rcl_plasma6_backend_get_active_session(RclPlasma6Backend *self,
                                                 gchar **seat,
                                                 gchar **session_type,
                                                 gchar **desktop);
+
+#ifdef RCL_BACKEND_TESTING
+void rcl_plasma6_backend_test_observe(const gchar *line);
+#endif
 
 G_END_DECLS
