@@ -44,6 +44,44 @@ For explicit opt-in synchronization, pass --sync-system-defaults.
 Do not run the legacy integrated daemon and the companion with automatic
 synchronization enabled simultaneously.
 
+### Build layout and validation
+
+The root Meson file defines project configuration and dependencies.
+Daemon and helper targets are defined in `src/meson.build`, selected
+backend sources in `src/backends/`, and tests in `tests/`.
+
+To check every configuration with compiler warnings treated as errors:
+
+```sh
+for backend in none gnome plasma6; do
+  meson setup "build-strict-$backend" \
+    -Ddesktop-backend="$backend" -Dtests=true -Dwerror=true &&
+  meson compile -C "build-strict-$backend" &&
+  meson test -C "build-strict-$backend" --print-errorlogs || exit 1
+done
+```
+
+To run AddressSanitizer (including leak detection) and UndefinedBehaviorSanitizer:
+
+```sh
+for backend in none gnome plasma6; do
+  meson setup "build-asan-$backend" \
+    -Ddesktop-backend="$backend" -Dtests=true -Dwerror=true \
+    -Dbuildtype=debug -Db_sanitize=address,undefined -Db_lundef=false &&
+  meson compile -C "build-asan-$backend" &&
+  ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
+    UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+    G_SLICE=always-malloc \
+    meson test -C "build-asan-$backend" --print-errorlogs || exit 1
+done
+```
+
+GitHub Actions runs both checks for each backend on Ubuntu. These tests
+do not replace live integration testing on Slackware with elogind and
+the corresponding desktop. The build tree places the daemon and helper
+under `build/src/` and test binaries under `build/tests/`; installed
+executables remain in the configured libexec directory.
+
 ## Provenance
 
 Extracted from nater1983/localed at 6c941f6560f9224f14c00663919dd7bd2cf6a691.
