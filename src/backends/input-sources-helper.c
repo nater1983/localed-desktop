@@ -2,7 +2,7 @@
  * Copyright (C) 2026 Nathaniel Russell <naterussell83@gmail.com>
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * Generic entry point for the single localed input-sources helper process.
+ * Per-session worker entry point for the single companion executable.
  * Desktop-specific readers are linked into this executable at build time.
  */
 
@@ -10,6 +10,7 @@
 
 #include <glib.h>
 #include <locale.h>
+#include "input-sources-helper.h"
 
 #if HAVE_GNOME_BACKEND
 #include "gnome/gnome-input-sources-helper.h"
@@ -18,11 +19,8 @@
 #endif
 
 int
-main(int argc, char **argv)
+rcl_input_sources_helper_run(void)
 {
-  (void) argc;
-  (void) argv;
-
   setlocale(LC_ALL, "");
   bindtextdomain(GETTEXT_PACKAGE, LOCALEDIR);
   bind_textdomain_codeset(GETTEXT_PACKAGE, "UTF-8");
