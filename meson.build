@@ -46,7 +46,7 @@ localedir = get_option('localedir')
 input_sources_helper = join_paths(
   prefix,
   libexecdir,
-  'localed-desktop-input-sources-helper',
+  'localed-input-sources-helper',
 )
 
 # Configuration header
