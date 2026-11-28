@@ -39,10 +39,14 @@ The selected backend is compiled in; simultaneous desktop backends and
 GModule loading are not part of this initial extraction.
 
 After installation, run the installed localed-desktop binary as root for
-observation (the helper is launched with the selected session user's UID).
+observation (the `localed-input-sources-helper` executable is launched with
+the selected session user's UID).
 For explicit opt-in synchronization, pass --sync-system-defaults.
 Do not run the legacy integrated daemon and the companion with automatic
-synchronization enabled simultaneously.
+synchronization enabled simultaneously. The helper retains its historical
+name, `localed-input-sources-helper`; remove or upgrade any legacy integrated
+package before installing the companion to avoid conflicting ownership of
+that executable.
 
 ### Build layout and validation
 
