@@ -1,8 +1,6 @@
 # Shared desktop integration sources
 
-locale_client_sources = files('rcl-locale-client.c')
-
-common_sources = locale_client_sources + files(
+common_sources = files(
   'rcl-accounts-service.c',
   'rcl-session.c',
   'rcl-session-monitor.c',
