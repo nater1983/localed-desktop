@@ -13,26 +13,13 @@ subdir('backends')
 
 common_sources += backend_common_sources
 
-# Desktop companion daemon
-
-executable(
-  'localed-desktop',
-  files('main.c') + common_sources + backend_sources,
+# One installed executable, with supervisor and unprivileged worker modes.
+desktop_companion = executable(
+  'localed-input-sources-helper',
+  files('main.c') + common_sources + backend_sources +
+    helper_main_sources + helper_sources,
   include_directories: inc,
   dependencies: deps,
   install: true,
   install_dir: libexecdir,
 )
-
-# Session input sources helper
-
-if desktop_backend != 'none'
-  executable(
-    'localed-input-sources-helper',
-    helper_main_sources + helper_sources,
-    include_directories: inc,
-    dependencies: deps,
-    install: true,
-    install_dir: libexecdir,
-  )
-endif
