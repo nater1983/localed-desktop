@@ -23,3 +23,6 @@
 - Reserve stdout for serialized snapshots and redirect ordinary GLib/stdio diagnostics to stderr; match GNOME MRU entries against the full configured XKB source IDs, including variants.
 - Add real GNOME module MRU and stdout isolation regressions, AccountsService signal tests on a private bus and keyboard observation tests. Replace deprecated should_fail tests with exact exit status checks.
 - Cover both system-sync settings in the strict and sanitizer CI matrix, and test the optional client with an invalid system-bus address.
+- Forward-port Plasma complete snapshot deduplication, retaining changes to layout order, active layout, variants and options; reset the cache when the keyboard service restarts.
+- Reset inherited XDG search paths and per-user GSettings/dconf/GIO overrides in both worker launchers. Keep the verified user's home and D-Bus address and use standard XDG defaults instead of root-specific paths.
+- Add regression coverage for snapshot deduplication and worker environment isolation.

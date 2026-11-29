@@ -96,3 +96,12 @@ if not system_sync
   test('manual companion cannot synchronize system defaults', python,
     args: [cli_rejection, desktop_companion, '--sync-system-defaults'])
 endif
+
+# Verify the worker launcher does not retain root-specific XDG paths.
+worker_environment_test = executable(
+  'test-worker-environment',
+  files('test-worker-environment.c'),
+  include_directories: inc,
+  dependencies: deps,
+)
+test('session worker environment isolation', worker_environment_test)

@@ -25,6 +25,7 @@
 #include "rcl-locale-client.h"
 #endif
 #include "rcl-session.h"
+#include "../session-worker-environment.h"
 #include "rcl-session-monitor.h"
 
 #define HELPER_RESTART_DELAY_MS 2500
@@ -576,6 +577,7 @@ start_settings_helper(RclPlasma6Backend *self)
   argv[argc] = NULL;
 
   launcher = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE);
+  rcl_session_worker_reset_environment(launcher);
   config_home = g_build_filename(home, ".config", NULL);
   data_home = g_build_filename(home, ".local", "share", NULL);
   g_subprocess_launcher_setenv(launcher, "HOME", home, TRUE);

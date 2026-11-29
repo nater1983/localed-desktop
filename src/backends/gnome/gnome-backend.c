@@ -25,6 +25,7 @@
 #include "rcl-locale-client.h"
 #endif
 #include "rcl-session.h"
+#include "../session-worker-environment.h"
 #include "rcl-session-monitor.h"
 
 #define HELPER_RESTART_DELAY_MS 2500
@@ -569,13 +570,13 @@ start_settings_helper(RclGnomeBackend *self)
   argv[argc] = NULL;
 
   launcher = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE);
+  rcl_session_worker_reset_environment(launcher);
   config_home = g_build_filename(home, ".config", NULL);
   data_home = g_build_filename(home, ".local", "share", NULL);
   g_subprocess_launcher_setenv(launcher, "HOME", home, TRUE);
   g_subprocess_launcher_setenv(launcher, "XDG_CONFIG_HOME", config_home, TRUE);
   g_subprocess_launcher_setenv(launcher, "XDG_DATA_HOME", data_home, TRUE);
   g_subprocess_launcher_setenv(launcher, "GSETTINGS_BACKEND", "dconf", TRUE);
-  g_subprocess_launcher_unsetenv(launcher, "GSETTINGS_SCHEMA_DIR");
   g_subprocess_launcher_setenv(launcher, "USER", pw->pw_name, TRUE);
   g_subprocess_launcher_setenv(launcher, "LOGNAME", pw->pw_name, TRUE);
   g_subprocess_launcher_setenv(launcher, "XDG_RUNTIME_DIR", runtime_dir, TRUE);
