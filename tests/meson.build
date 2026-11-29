@@ -36,7 +36,8 @@ endif
 if desktop_backend in ['plasma6', 'both']
   plasma_test = executable(
     'test-plasma6-input-sources',
-    files('backends/plasma6/test-input-sources.c') + common_sources + plasma6_backend_sources,
+    files('backends/plasma6/test-input-sources.c',
+          '../src/backends/plasma6/plasma6-input-sources-helper.c') + common_sources + plasma6_backend_sources,
     include_directories: [inc, include_directories('../src/backends/plasma6')],
     dependencies: deps,
     c_args: ['-DRCL_BACKEND_TESTING'],

@@ -34,6 +34,7 @@ typedef struct
   guint layout_changed_id;
   gulong closed_id;
   gboolean stopping;
+  GVariant *last_snapshot;
 } Plasma6Helper;
 
 static gchar **
@@ -106,6 +107,25 @@ read_kconfig_options(GKeyFile *key_file)
   g_free(value);
   return options;
 }
+
+static gboolean
+snapshot_changed(GVariant **previous, GVariant *snapshot)
+{
+  if (*previous && g_variant_equal(*previous, snapshot))
+    return FALSE;
+
+  g_clear_pointer(previous, g_variant_unref);
+  *previous = g_variant_ref(snapshot);
+  return TRUE;
+}
+
+#ifdef RCL_BACKEND_TESTING
+gboolean
+rcl_plasma6_helper_test_snapshot_changed(GVariant **previous, GVariant *snapshot)
+{
+  return snapshot_changed(previous, snapshot);
+}
+#endif
 
 static void
 emit_snapshot(Plasma6Helper *helper)
@@ -238,8 +258,11 @@ emit_snapshot(Plasma6Helper *helper)
                                                options,
                                                active_layout,
                                                active_variant));
-  printed = g_variant_print(snapshot, TRUE);
-  rcl_input_sources_write_snapshot(printed);
+  if (snapshot_changed(&helper->last_snapshot, snapshot))
+  {
+    printed = g_variant_print(snapshot, TRUE);
+    rcl_input_sources_write_snapshot(printed);
+  }
 
 out:
   g_free(printed);
@@ -316,6 +339,7 @@ keyboard_name_appeared(GDBusConnection *connection,
   if (helper->stopping || connection != helper->connection)
     return;
 
+  g_clear_pointer(&helper->last_snapshot, g_variant_unref);
   unsubscribe_keyboard_signals(helper);
   helper->list_changed_id =
     g_dbus_connection_signal_subscribe(
@@ -343,6 +367,7 @@ keyboard_name_vanished(GDBusConnection *connection,
   if (connection != helper->connection)
     return;
 
+  g_clear_pointer(&helper->last_snapshot, g_variant_unref);
   unsubscribe_keyboard_signals(helper);
   g_printerr(_("Plasma keyboard service disappeared; waiting for it to return\n"));
 }
@@ -399,6 +424,7 @@ rcl_plasma6_input_sources_helper_run(void)
   unsubscribe_keyboard_signals(&helper);
   if (helper.closed_id)
     g_signal_handler_disconnect(helper.connection, helper.closed_id);
+  g_clear_pointer(&helper.last_snapshot, g_variant_unref);
   g_clear_object(&helper.connection);
   g_main_loop_unref(helper.loop);
   return 0;
