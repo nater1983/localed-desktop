@@ -41,13 +41,14 @@ count_locale_calls(GDBusConnection *connection, GDBusMessage *message,
 
 static void
 emit_language(GDBusConnection *client, RclAccountsService *service,
-              const gchar *path, const gchar *language)
+              const gchar *path, const gchar *language, const gchar *expected_log)
 {
   g_autoptr(GError) error = NULL;
   GVariantBuilder changed;
   guint before = rcl_accounts_service_test_observed_languages(service);
   gint64 deadline = g_get_monotonic_time() + 5 * G_TIME_SPAN_SECOND;
 
+  g_test_expect_message(NULL, G_LOG_LEVEL_DEBUG, expected_log);
   g_variant_builder_init(&changed, G_VARIANT_TYPE("a{sv}"));
   g_variant_builder_add(&changed, "{sv}", "Language", g_variant_new_string(language));
   g_assert_true(g_dbus_connection_emit_signal(client, NULL, path,
@@ -61,6 +62,7 @@ emit_language(GDBusConnection *client, RclAccountsService *service,
          g_get_monotonic_time() < deadline)
     iterate_for(10);
   g_assert_cmpuint(rcl_accounts_service_test_observed_languages(service), ==, before + 1);
+  g_test_assert_expected_messages();
 }
 
 static void
@@ -95,8 +97,12 @@ test_accounts_observation(void)
     iterate_for(10);
   g_assert_true(rcl_accounts_service_test_is_subscribed(service));
 
-  emit_language(client, service, "/org/freedesktop/Accounts/User0", "es_ES.UTF-8");
-  emit_language(client, service, "/org/freedesktop/Accounts/User1000", "de_DE.UTF-8");
+  emit_language(client, service, "/org/freedesktop/Accounts/User0", "es_ES.UTF-8",
+    "observed AccountsService language change for uid 0: \"es_ES.UTF-8\"; system locale unchanged");
+  emit_language(client, service, "/org/freedesktop/Accounts/User1000", "de_DE.UTF-8",
+    "observed AccountsService language change for uid 1000: \"de_DE.UTF-8\"; system locale unchanged");
+  emit_language(client, service, "/org/freedesktop/Accounts/User1000", "es_ES.UTF-8\nforged",
+    "observed AccountsService language change for uid 1000: \"es_ES.UTF-8\\nforged\"; system locale unchanged");
   iterate_for(100);
   g_assert_cmpint(g_atomic_int_get(&locale_calls), ==, 0);
 

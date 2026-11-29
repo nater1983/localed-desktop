@@ -26,3 +26,4 @@
 - Forward-port Plasma complete snapshot deduplication, retaining changes to layout order, active layout, variants and options; reset the cache when the keyboard service restarts.
 - Reset inherited XDG search paths and per-user GSettings/dconf/GIO overrides in both worker launchers. Keep the verified user's home and D-Bus address and use standard XDG defaults instead of root-specific paths.
 - Add regression coverage for snapshot deduplication and worker environment isolation.
+- Include the observed AccountsService language preference and UID in debug output, escaping control characters; verify the diagnostic and absence of locale1 calls in the private-bus regression test.

@@ -112,8 +112,12 @@ static void properties_changed(GDBusConnection *connection, const gchar *sender,
     }
   }
 #endif
-  g_debug("observed AccountsService language change for uid %" G_GUINT64_FORMAT
-          "; system locale unchanged", uid);
+  /* Escape control characters so a user preference cannot inject log lines. */
+  {
+    g_autofree gchar *escaped_language = g_strescape(language, NULL);
+    g_debug("observed AccountsService language change for uid %" G_GUINT64_FORMAT
+            ": \"%s\"; system locale unchanged", uid, escaped_language);
+  }
 out:
   g_clear_pointer(&value, g_variant_unref);
   g_clear_pointer(&changed, g_variant_unref);
