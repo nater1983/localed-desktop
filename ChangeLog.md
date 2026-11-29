@@ -27,3 +27,6 @@
 - Reset inherited XDG search paths and per-user GSettings/dconf/GIO overrides in both worker launchers. Keep the verified user's home and D-Bus address and use standard XDG defaults instead of root-specific paths.
 - Add regression coverage for snapshot deduplication and worker environment isolation.
 - Include the observed AccountsService language preference and UID in debug output, escaping control characters; verify the diagnostic and absence of locale1 calls in the private-bus regression test.
+
+### Live validation
+- Live GNOME/GDM validation on Slackware with patched SysVinit session startup (2026-11-28): AccountsService personal language `es_ES.UTF-8` and GSettings personal region `de_DE.UTF-8` were applied after logout/login; GNOME Shell inherited Spanish `LANG` and German regional `LC_*` values. `localectl status`, `lang.sh` and `lang.csh` continued reporting `en_US.UTF-8` system defaults. AccountsService observation also logged the actual language value. Reboot, separate-user and extracted Plasma 6 runtime validation remain pending.
