@@ -5,8 +5,7 @@
  *
  * GNOME input-source backend. It discovers the active local GNOME session,
  * launches a per-user GSettings monitor, validates its XKB snapshot, and
- * synchronizes the resulting configuration through localed's trusted
- * authorized locale1 D-Bus interface.
+ * observes per-user preferences without modifying system defaults.
  */
 
 #include "config.h"
@@ -21,9 +20,12 @@
 #include <glib.h>
 
 #include "gnome-backend.h"
-#include "rcl-locale-client.h"
 #include "rcl-xkb-config.h"
+#if HAVE_SYSTEM_SYNC
+#include "rcl-locale-client.h"
+#endif
 #include "rcl-session.h"
+#include "../session-worker-environment.h"
 #include "rcl-session-monitor.h"
 
 #define HELPER_RESTART_DELAY_MS 2500
@@ -50,7 +52,7 @@ struct _RclGnomeBackend
   GCancellable *settings_cancellable;
 
   gboolean stopping;
-  gboolean write_enabled;
+  gboolean monitor_enabled;
 
   ActiveSession *active;
   gchar *bound_id;
@@ -97,6 +99,89 @@ static gboolean helper_restart_cb(gpointer user_data);
 static void restart_settings_helper(RclGnomeBackend *self);
 
 
+static void
+observe_gnome_settings(const gchar *line)
+{
+  GVariant *snapshot;
+  GVariant *layouts_v = NULL;
+  GVariant *variants_v = NULL;
+  GVariant *options_v = NULL;
+  const gchar *active_layout = NULL;
+  const gchar *active_variant = NULL;
+  gchar **layouts = NULL;
+  gchar **variants = NULL;
+  gchar **options = NULL;
+  gchar *layout = NULL;
+  gchar *variant = NULL;
+  gchar *option = NULL;
+  gsize n_layouts = 0, n_variants = 0;
+  GError *error = NULL;
+
+  g_debug("received GNOME input-sources snapshot: %s", line);
+
+  snapshot = g_variant_parse(G_VARIANT_TYPE(RCL_GNOME_BACKEND_SNAPSHOT_TYPE),
+                             line, NULL, NULL,
+                             &error);
+  if (!snapshot)
+  {
+    g_warning("invalid input-sources helper output: %s",
+              error ? error->message : "invalid GVariant");
+    g_clear_error(&error);
+    return;
+  }
+
+  g_variant_get(snapshot, "(@as@as@as&s&s)",
+                &layouts_v, &variants_v, &options_v,
+                &active_layout, &active_variant);
+  g_debug("GNOME input-sources snapshot parsed successfully: "
+          "active=%s variant=%s",
+          active_layout, active_variant);
+  layouts = g_variant_dup_strv(layouts_v, &n_layouts);
+  variants = g_variant_dup_strv(variants_v, &n_variants);
+  options = g_variant_dup_strv(options_v, NULL);
+
+  if (n_layouts == 0 || n_layouts != n_variants)
+    goto out;
+
+  layout = g_strjoinv(",", layouts);
+  variant = g_strjoinv(",", variants);
+  if (strspn(variant, ",") == strlen(variant))
+    variant[0] = '\0';
+  option = g_strjoinv(",", options);
+
+  if (!rcl_xkb_value_is_valid(RCL_XKB_VALUE_LAYOUT, layout) ||
+      !rcl_xkb_value_is_valid(RCL_XKB_VALUE_VARIANT, variant) ||
+      !rcl_xkb_value_is_valid(RCL_XKB_VALUE_OPTIONS, option))
+  {
+    g_warning("ignoring invalid XKB values from GNOME input-sources");
+    goto out;
+  }
+
+  g_debug("observed GNOME input sources: layouts=%s variants=%s options=%s; "
+          "system keyboard defaults unchanged", layout, variant, option);
+
+out:
+  g_free(layout);
+  g_free(variant);
+  g_free(option);
+  g_strfreev(layouts);
+  g_strfreev(variants);
+  g_strfreev(options);
+  g_clear_pointer(&layouts_v, g_variant_unref);
+  g_clear_pointer(&variants_v, g_variant_unref);
+  g_clear_pointer(&options_v, g_variant_unref);
+  g_variant_unref(snapshot);
+}
+
+#ifdef RCL_BACKEND_TESTING
+void
+rcl_gnome_backend_test_observe(const gchar *line)
+{
+  observe_gnome_settings(line);
+}
+#endif
+
+#if HAVE_SYSTEM_SYNC
 typedef struct
 {
   const gchar *layout;
@@ -145,7 +230,7 @@ gnome_console_keymap_lookup(const gchar *layout, const gchar *variant)
 }
 
 static void
-apply_gnome_settings(RclGnomeBackend *self, const gchar *line)
+sync_gnome_settings(RclGnomeBackend *self, const gchar *line)
 {
   GVariant *snapshot;
   GVariant *layouts_v = NULL;
@@ -167,7 +252,7 @@ apply_gnome_settings(RclGnomeBackend *self, const gchar *line)
   gsize n_layouts = 0, n_variants = 0;
   GError *error = NULL;
 
-  if (!self->write_enabled || !self->bound_path || !self->active || self->stopping ||
+  if (!self->monitor_enabled || !self->bound_path || !self->active || self->stopping ||
       !rcl_session_is_unique_active_graphical(
           rcl_session_monitor_get_connection(self->monitor),
           self->active->uid, self->active->object_path))
@@ -277,12 +362,35 @@ out:
   g_clear_pointer(&options_v, g_variant_unref);
   g_variant_unref(snapshot);
 }
+#endif
+
+static void
+apply_gnome_settings(RclGnomeBackend *self, const gchar *line)
+{
+  if (!self->monitor_enabled || !self->bound_path || !self->active || self->stopping ||
+      !rcl_session_is_unique_active_graphical(
+          rcl_session_monitor_get_connection(self->monitor),
+          self->active->uid, self->active->object_path))
+  {
+    g_debug("ignoring GNOME keyboard snapshot: no unique active graphical session");
+    return;
+  }
+
+#if HAVE_SYSTEM_SYNC
+  if (rcl_locale_client_is_sync_enabled())
+  {
+    sync_gnome_settings(self, line);
+    return;
+  }
+#endif
+  observe_gnome_settings(line);
+}
 
 /* Discovery-only, stopped or revoked instances must never run a helper. */
 static gboolean
 helper_can_run(RclGnomeBackend *self)
 {
-  return self->write_enabled && self->bound_path && self->active &&
+  return self->monitor_enabled && self->bound_path && self->active &&
          !self->stopping &&
          rcl_session_monitor_is_available(self->monitor);
 }
@@ -462,13 +570,13 @@ start_settings_helper(RclGnomeBackend *self)
   argv[argc] = NULL;
 
   launcher = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE);
+  rcl_session_worker_reset_environment(launcher);
   config_home = g_build_filename(home, ".config", NULL);
   data_home = g_build_filename(home, ".local", "share", NULL);
   g_subprocess_launcher_setenv(launcher, "HOME", home, TRUE);
   g_subprocess_launcher_setenv(launcher, "XDG_CONFIG_HOME", config_home, TRUE);
   g_subprocess_launcher_setenv(launcher, "XDG_DATA_HOME", data_home, TRUE);
   g_subprocess_launcher_setenv(launcher, "GSETTINGS_BACKEND", "dconf", TRUE);
-  g_subprocess_launcher_unsetenv(launcher, "GSETTINGS_SCHEMA_DIR");
   g_subprocess_launcher_setenv(launcher, "USER", pw->pw_name, TRUE);
   g_subprocess_launcher_setenv(launcher, "LOGNAME", pw->pw_name, TRUE);
   g_subprocess_launcher_setenv(launcher, "XDG_RUNTIME_DIR", runtime_dir, TRUE);
@@ -1032,7 +1140,7 @@ monitor_invalidated(gpointer user_data)
     g_signal_emit(self, signals[SIGNAL_SESSIONS_INVALIDATED], 0);
   else
   {
-    self->write_enabled = FALSE;
+    self->monitor_enabled = FALSE;
     stop_settings_helper(self);
     g_signal_emit(self, signals[SIGNAL_ACTIVE_SESSION_CHANGED], 0,
                   FALSE, 0u, "", "", "", "", "");
@@ -1044,7 +1152,7 @@ monitor_lost(gpointer user_data)
 {
   RclGnomeBackend *self = RCL_GNOME_BACKEND(user_data);
 
-  self->write_enabled = FALSE;
+  self->monitor_enabled = FALSE;
   stop_settings_helper(self);
   if (!self->bound_path)
     g_signal_emit(self, signals[SIGNAL_SESSIONS_CHANGED], 0, NULL);
@@ -1061,7 +1169,7 @@ rcl_gnome_backend_stop(RclGnomeBackend *self)
 {
   g_return_if_fail(RCL_IS_GNOME_BACKEND(self));
   self->stopping = TRUE;
-  self->write_enabled = FALSE;
+  self->monitor_enabled = FALSE;
   rcl_session_monitor_stop(self->monitor);
   stop_settings_helper(self);
   active_session_free(self->active);
@@ -1169,19 +1277,19 @@ rcl_gnome_backend_iface_stop(RclBackend *backend)
   rcl_gnome_backend_stop(RCL_GNOME_BACKEND(backend));
 }
 static void
-rcl_gnome_backend_iface_set_write_enabled(RclBackend *backend, gboolean enabled)
+rcl_gnome_backend_iface_set_monitor_enabled(RclBackend *backend, gboolean enabled)
 {
   RclGnomeBackend *self = RCL_GNOME_BACKEND(backend);
   enabled = enabled && self->bound_path && !self->stopping;
   if (!enabled)
   {
-    self->write_enabled = FALSE;
+    self->monitor_enabled = FALSE;
     stop_settings_helper(self);
     return;
   }
-  if (self->write_enabled)
+  if (self->monitor_enabled)
     return;
-  self->write_enabled = TRUE;
+  self->monitor_enabled = TRUE;
   /* Discard queued data and request a fresh snapshot on ownership changes. */
   restart_settings_helper(self);
 }
@@ -1228,7 +1336,7 @@ rcl_gnome_backend_iface_init(RclBackendInterface *iface)
 {
   iface->start = rcl_gnome_backend_iface_start;
   iface->stop = rcl_gnome_backend_iface_stop;
-  iface->set_write_enabled = rcl_gnome_backend_iface_set_write_enabled;
+  iface->set_monitor_enabled = rcl_gnome_backend_iface_set_monitor_enabled;
   iface->bind_session = rcl_gnome_backend_iface_bind_session;
   iface->refresh = rcl_gnome_backend_iface_refresh;
 }
@@ -1238,6 +1346,6 @@ rcl_gnome_backend_new(void)
   RclGnomeBackend *self;
 
   self = g_object_new(RCL_TYPE_GNOME_BACKEND, NULL);
-  self->write_enabled = FALSE;
+  self->monitor_enabled = FALSE;
   return RCL_BACKEND(self);
 }

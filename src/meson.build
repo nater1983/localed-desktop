@@ -1,13 +1,17 @@
 # Shared desktop integration sources
 
-locale_client_sources = files('rcl-locale-client.c')
-
-common_sources = locale_client_sources + files(
+common_sources = files(
   'rcl-accounts-service.c',
   'rcl-session.c',
   'rcl-session-monitor.c',
   'rcl-xkb-config.c',
 )
+
+locale_client_sources = []
+if system_sync
+  locale_client_sources = files('rcl-locale-client.c')
+  common_sources += locale_client_sources
+endif
 
 subdir('backends')
 

@@ -5,7 +5,7 @@
 G_BEGIN_DECLS
 typedef struct _RclBackendManager RclBackendManager;
 
-/* Main-context-owned manager. Multiple modules may monitor sessions; only one may write at a time. */
+/* Main-context-owned manager. Multiple modules may discover sessions; only one eligible session worker may observe at a time. */
 RclBackendManager *rcl_backend_manager_new(void);
 gboolean rcl_backend_manager_load(RclBackendManager *self,
                                   const gchar *id, GError **error);

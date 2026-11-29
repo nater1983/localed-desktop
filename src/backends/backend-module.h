@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 
+#include "config.h"
 #include <gmodule.h>
 #include "backend-interface.h"
 
@@ -11,7 +12,12 @@ G_BEGIN_DECLS
  * Modules using static GTypes must remain resident once their factory
  * has been called, even if the factory fails or the instance is stopped.
  */
-#define RCL_BACKEND_MODULE_ABI_VERSION 7u
+/* Reject modules built for a different host feature set. */
+#if HAVE_SYSTEM_SYNC
+#define RCL_BACKEND_MODULE_ABI_VERSION 9u
+#else
+#define RCL_BACKEND_MODULE_ABI_VERSION 8u
+#endif
 #define RCL_BACKEND_MODULE_QUERY_SYMBOL "rcl_backend_module_query"
 
 typedef struct {

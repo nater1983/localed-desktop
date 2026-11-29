@@ -5,7 +5,9 @@
 #include <signal.h>
 #include <unistd.h>
 #include "rcl-accounts-service.h"
+#if HAVE_SYSTEM_SYNC
 #include "rcl-locale-client.h"
+#endif
 #include "backends/backend-manager.h"
 #include "backends/input-sources-helper.h"
 
@@ -23,7 +25,7 @@ int main(int argc, char **argv)
   gboolean managed_companion = FALSE;
   GOptionEntry options[] = {
     { "sync-system-defaults", 0, 0, G_OPTION_ARG_NONE, &sync,
-      "Explicitly enable automatic system-wide synchronization (administrator policy)", NULL },
+      "Enable administrator-configured synchronization (requires build support)", NULL },
     { "debug", 'd', 0, G_OPTION_ARG_NONE, &debug, "Enable debug logging", NULL },
     { "session-worker", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_STRING, &session_worker,
       "Run the unprivileged input-source reader", "BACKEND" },
@@ -44,16 +46,22 @@ int main(int argc, char **argv)
     g_printerr("%s\n", error ? error->message : "Unexpected argument");
     return 2;
   }
+  if (sync && (session_worker || managed_companion)) {
+    g_printerr("Managed companion and session workers are observation-only.\n");
+    return 2;
+  }
+#if !HAVE_SYSTEM_SYNC
+  if (sync) {
+    g_printerr("Desktop integration is observation-only; system-sync is disabled at build time.\n");
+    return 2;
+  }
+#endif
   if (session_worker) {
-    if (sync || managed_companion || getuid() == 0 || geteuid() == 0) {
+    if (managed_companion || getuid() == 0 || geteuid() == 0) {
       g_printerr("Session workers require an unprivileged user and cannot synchronize system defaults.\n");
       return 2;
     }
     return rcl_input_sources_helper_run(session_worker);
-  }
-  if (managed_companion && sync) {
-    g_printerr("Managed companion runs in observation mode only.\n");
-    return 2;
   }
   if (geteuid() != 0) {
     g_printerr("Administrator privileges required to launch helpers under the verified session UID.\n");
@@ -61,7 +69,9 @@ int main(int argc, char **argv)
   }
   if (debug)
     g_setenv("G_MESSAGES_DEBUG", "all", TRUE);
+#if HAVE_SYSTEM_SYNC
   rcl_locale_client_set_sync(sync);
+#endif
   g_message("localed-input-sources-helper %s: %s", PACKAGE_VERSION,
             sync ? "explicit administrator synchronization enabled" : "observation only");
   loop = g_main_loop_new(NULL, FALSE);

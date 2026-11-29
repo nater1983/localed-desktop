@@ -1,3 +1,5 @@
 option('desktop-backend', type: 'combo', choices: ['none', 'gnome', 'plasma6', 'both'], value: 'none', description: 'Desktop backend modules to install')
-option('privileged-group', type: 'string', value: 'wheel', description: 'AccountsService eligibility group')
+option('privileged-group', type: 'string', value: 'wheel', description: 'AccountsService eligibility group when system synchronization is enabled')
 option('tests', type: 'boolean', value: false, description: 'Build tests')
+
+option('system-sync', type: 'boolean', value: false, description: 'Compile optional desktop-to-system synchronization')

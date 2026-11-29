@@ -55,11 +55,22 @@ test_input_sources_start_stop(void)
   g_object_unref(bus);
 }
 
+static void
+test_observation(void)
+{
+  g_test_expect_message(NULL, G_LOG_LEVEL_DEBUG, "received GNOME input-sources snapshot:*");
+  g_test_expect_message(NULL, G_LOG_LEVEL_DEBUG, "GNOME input-sources snapshot parsed successfully:*");
+  g_test_expect_message(NULL, G_LOG_LEVEL_DEBUG, "observed GNOME input sources:*system keyboard defaults unchanged");
+  rcl_gnome_backend_test_observe("(['us', 'es'], ['', ''], @as [], 'es', '')");
+  g_test_assert_expected_messages();
+}
+
 int
 main(int argc, char **argv)
 {
   g_test_init(&argc, &argv, NULL);
   g_test_add_func("/input-sources/snapshot-format", test_input_sources_snapshot_format);
   g_test_add_func("/input-sources/start-stop", test_input_sources_start_stop);
+  g_test_add_func("/gnome/observation", test_observation);
   return g_test_run();
 }

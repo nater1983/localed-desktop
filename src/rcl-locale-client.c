@@ -5,6 +5,7 @@
 static gboolean sync_enabled = FALSE;
 
 void rcl_locale_client_set_sync(gboolean enabled) { sync_enabled = enabled; }
+gboolean rcl_locale_client_is_sync_enabled(void) { return sync_enabled; }
 
 static GVariant *call(const gchar *interface, const gchar *method, GVariant *args,
                       const GVariantType *reply_type, GError **error)

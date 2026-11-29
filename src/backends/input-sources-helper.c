@@ -4,6 +4,7 @@
 #include <locale.h>
 #include "input-sources-helper.h"
 #include "backend-module.h"
+#include "input-sources-protocol.h"
 
 int
 rcl_input_sources_helper_run(const gchar *id)
@@ -28,14 +29,23 @@ rcl_input_sources_helper_run(const gchar *id)
     return 2;
   }
 
+  if (!rcl_input_sources_protocol_open())
+  {
+    g_printerr("%s\n", _("could not isolate input-sources snapshot stream"));
+    return 1;
+  }
+
   path = g_build_filename(RCL_BACKEND_MODULE_DIR, filename, NULL);
   descriptor = rcl_backend_module_open(path, id, &error);
   if (!descriptor)
   {
     g_printerr("Cannot load session-worker module: %s\n",
                error ? error->message : "unknown error");
+    rcl_input_sources_protocol_close();
     return 1;
   }
 
-  return descriptor->run_worker();
+  int result = descriptor->run_worker();
+  rcl_input_sources_protocol_close();
+  return result;
 }
